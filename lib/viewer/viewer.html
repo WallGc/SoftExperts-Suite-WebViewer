@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Leitor de documentos</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #e9e9ec; --bar: #ffffff; --bar-border: #d6d6d6; --text: #1f1f1f; --dim: #5f6368;
+    --btn-hover: #e6e6e9; --accent: #0078d4; --badge: #e3eefb; --badge-text: #0b5cad;
+    --grid: #d9d9de; --head: #f3f3f5; --cell: #ffffff; --sel: #e8f1fb; color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1c1f; --bar: #232428; --bar-border: #34363b; --text: #e0e0e0; --dim: #9a9da6;
+      --btn-hover: #34363c; --badge: #1d3550; --badge-text: #9cc9ff;
+      --grid: #3a3c42; --head: #2b2d31; --cell: #1f2023; --sel: #26384d; color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; } /* senão o display:flex de #sheets/botões ignora o hidden */
+  html, body { height: 100%; font-family: "Segoe UI", Roboto, Arial, sans-serif; font-size: 13px;
+    background: var(--bg); color: var(--text); overflow: hidden; }
+  #bar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; background: var(--bar);
+    border-bottom: 1px solid var(--bar-border); }
+  #title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 60px; }
+  .badge { font-size: 11px; font-weight: 600; padding: 2px 4px; color: var(--dim); white-space: nowrap; }
+  #reader-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .icon-button { width: 28px; padding: 0; justify-content: center; flex-shrink: 0; }
+  button { display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: none; border-radius: 4px;
+    background: transparent; color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover { background: var(--btn-hover); }
+  button:disabled { opacity: .5; cursor: default; }
+  #download-status { position: fixed; right: 16px; bottom: 42px; z-index: 10; max-width: calc(100% - 32px);
+    padding: 10px 14px; border: 1px solid var(--bar-border); border-radius: 6px; background: var(--bar);
+    color: var(--text); box-shadow: 0 2px 8px #0003; overflow-wrap: anywhere; pointer-events: none; }
+  #zoom-val { min-width: 44px; text-align: center; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #main { position: absolute; top: 40px; left: 0; right: 0; bottom: 0; overflow: auto; }
+  #main.has-tabs { bottom: 32px; }
+  #status { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    height: 100%; color: var(--dim); text-align: center; padding: 20px; }
+  #status .big { font-size: 15px; color: var(--text); }
+  .spinner { width: 28px; height: 28px; border: 3px solid var(--grid); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .primary { background: var(--accent); color: #fff; height: 32px; padding: 0 14px; }
+  .primary:hover { background: #1a86d9; }
+
+  /* Word */
+  #doc-wrap { box-sizing: content-box; width: max-content; margin: 16px auto; padding: 16px;
+    background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0,0,0,.25); }
+  #doc-wrap .docx-wrapper { display: block !important; width: max-content;
+    background: transparent !important; padding: 0 !important; }
+  #doc-wrap .docx-wrapper * { box-sizing: content-box; }
+  #doc-wrap .docx-wrapper > section.docx { box-sizing: border-box; overflow: visible !important;
+    box-shadow: none; margin: 0 0 16px !important; }
+  #fit-width[aria-pressed="true"] { background: var(--btn-hover); }
+
+  /* Excel / CSV */
+  table.grid { border-collapse: collapse; background: var(--cell); font-size: 12px; }
+  table.grid td, table.grid th { border: 1px solid var(--grid); padding: 2px 6px; white-space: pre; vertical-align: bottom;
+    max-width: 480px; overflow: hidden; text-overflow: ellipsis; }
+  table.grid th { position: sticky; top: 0; background: var(--head); color: var(--dim); font-weight: 500; z-index: 2; }
+  table.grid th.rowh, table.grid td.rowh { position: sticky; left: 0; background: var(--head); color: var(--dim);
+    text-align: center; min-width: 40px; z-index: 1; }
+  table.grid th.corner { z-index: 3; left: 0; }
+  table.grid td.num { text-align: right; }
+  table.grid tr:hover td:not(.rowh) { background: var(--sel); }
+  #sheets { position: absolute; left: 0; right: 0; bottom: 0; height: 32px; display: flex; gap: 2px; padding: 0 6px;
+    background: var(--bar); border-top: 1px solid var(--bar-border); overflow-x: auto; align-items: center; }
+  #sheets button { height: 26px; font-size: 12px; }
+  #sheets button.active { background: var(--badge); color: var(--badge-text); font-weight: 600; }
+  .note { padding: 8px 12px; color: var(--dim); }
+
+  /* PDF / imagem / texto */
+  iframe.pdf { border: 0; width: 100%; height: 100%; display: block; }
+  .img-wrap { padding: 16px; text-align: center; }
+  .img-wrap img { max-width: 100%; box-shadow: 0 1px 6px rgba(0,0,0,.25); background: #fff; }
+  pre.txt { padding: 16px; white-space: pre-wrap; font: 12.5px Consolas, monospace; }
+
+  .no-print-msg { display: none; }
+  body.noprint * { -webkit-user-drag: none; }
+  @media print { body.noprint > * { display: none !important; } body.noprint .no-print-msg { display: block !important; } }
+</style>
+</head>
+<body>
+  <div id="bar">
+    <span id="title">Carregando documento...</span>
+    <span class="badge">Somente leitura</span>
+    <span class="badge" id="kind" hidden></span>
+    <button id="zoom-out" title="Diminuir (Ctrl + -)">−</button>
+    <span id="zoom-val">100%</span>
+    <button id="zoom-in" title="Aumentar (Ctrl + +)">+</button>
+    <button id="fit-width" class="icon-button" title="Ajustar documento à largura" aria-label="Ajustar documento à largura" aria-pressed="false" hidden>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 3v10m13-10v10M4 8h8M6 6 4 8l2 2m4-4 2 2-2 2"/></svg>
+    </button>
+    <div id="reader-actions" hidden>
+    <button id="open-original" class="icon-button" title="Opções de abertura do documento" aria-label="Opções de abertura do documento" aria-haspopup="menu">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5L7.5 8.5"/><path d="M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg>
+    </button>
+    <button id="download" title="Baixar arquivo original" aria-label="Baixar arquivo original" disabled>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5v9m-3-3 3 3 3-3M2.5 11v2.5h11V11"/></svg>
+      <span>Baixar</span>
+    </button>
+    </div>
+  </div>
+  <div id="main"><div id="status"><div class="spinner"></div><div class="big">Carregando documento...</div></div></div>
+  <div id="sheets" hidden></div>
+  <div id="download-status" role="status" aria-live="polite" hidden></div>
+  <div class="no-print-msg">A impressão deste documento não é permitida.</div>
+
+  <script src="jszip.min.js"></script>
+  <script src="docx-preview.min.js"></script>
+  <script src="ssf.js"></script>
+  <script src="excel-format.js"></script>
+  <script src="viewer.js"></script>
+</body>
+</html>

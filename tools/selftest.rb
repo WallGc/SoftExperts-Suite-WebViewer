@@ -1,0 +1,732 @@
+# Teste automático do navegador (abas, split, popups, opener, protocolos, mover aba)
+# contra um servidor HTTP local de teste (127.0.0.1) — não acessa o SoftExpert.
+#
+#   ruby tools/selftest.rb
+#
+# Abre uma janela por alguns segundos, executa os cenários e imprime PASSOU/FALHOU.
+
+require "socket"
+require "tmpdir"
+$stdout.sync = true
+ROOT = File.expand_path("..", __dir__)
+require File.join(ROOT, "lib/browser")
+require File.join(ROOT, "lib/cdp_logger")
+require File.join(ROOT, "lib/session_bridge")
+
+# ------------------------------------------------------------ servidor HTTP de teste
+PAGES = {
+  "/home" => "<title>Home</title><h1>home</h1><iframe src='/frame'></iframe>",
+  "/frame" => "<title>frame</title>frame",
+  "/capture/doc.html" => "<title>Doc capturado</title>doc",
+  "/blank.php" => "<title></title>",
+  "/other.html" => "<title>x</title><script>document.title = window.opener ? 'opener-ok' : 'sem-opener'</script>",
+  "/second" => "<title>Segunda</title>segunda"
+}.freeze
+
+# zip mínimo (sem compressão) para gerar .docx/.xlsx de teste sem gems
+def mini_zip(files)
+  out = "".b
+  central = "".b
+  files.each do |name, data|
+    data = data.b
+    crc = Zlib.crc32(data)
+    head = [0x04034b50, 20, 0, 0, 0, 0, crc, data.bytesize, data.bytesize, name.bytesize, 0].pack("VvvvvvVVVvv")
+    central << [0x02014b50, 20, 20, 0, 0, 0, 0, crc, data.bytesize, data.bytesize, name.bytesize, 0, 0, 0, 0, 0, out.bytesize]
+               .pack("VvvvvvvVVVvvvvvVV") << name
+    out << head << name << data
+  end
+  out + central + [0x06054b50, 0, 0, files.size, files.size, central.bytesize, out.bytesize, 0].pack("VvvvvVVv")
+end
+
+W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+DOCX = mini_zip(
+  "[Content_Types].xml" => '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' \
+                           '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' \
+                           '<Default Extension="xml" ContentType="application/xml"/>' \
+                           '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+  "_rels/.rels" => '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' \
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+  "word/_rels/document.xml.rels" => '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>',
+  "word/document.xml" => "<?xml version=\"1.0\"?><w:document #{W_NS}><w:body>" \
+                         '<w:p><w:r><w:t>Procedimento de teste</w:t></w:r></w:p>' \
+                         '<w:p><w:fldSimple w:instr=" DOCVARIABLE NMTITLE "><w:r><w:t>campo-vazio</w:t></w:r></w:fldSimple></w:p>' \
+                         '<w:p><w:pPr><w:ind w:left="-2160"/></w:pPr><w:r><w:t>MARGEM ESQUERDA LEGIVEL</w:t></w:r></w:p>' \
+                         '<w:tbl><w:tblPr><w:tblW w:w="15000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>' \
+                         '<w:tblGrid><w:gridCol w:w="7500"/><w:gridCol w:w="7500"/></w:tblGrid><w:tr>' \
+                         '<w:tc><w:tcPr><w:tcW w:w="7500" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>INICIO DA TABELA LARGA</w:t></w:r></w:p></w:tc>' \
+                         '<w:tc><w:tcPr><w:tcW w:w="7500" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>FIM DA TABELA LARGA</w:t></w:r></w:p></w:tc>' \
+                         '</w:tr></w:tbl><w:sectPr><w:pgSz w:w="12240" w:h="15840"/>' \
+                         '<w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/></w:sectPr>' \
+                         "</w:body></w:document>"
+)
+XLSX = mini_zip(
+  "[Content_Types].xml" => '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' \
+                           '<Default Extension="xml" ContentType="application/xml"/></Types>',
+  "xl/workbook.xml" => '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' \
+                       'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' \
+                       '<sheet name="Plan1" sheetId="1" r:id="rId1"/><sheet name="Resumo" sheetId="2" r:id="rId2"/></sheets></workbook>',
+  "xl/_rels/workbook.xml.rels" => '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' \
+                                  '<Relationship Id="rId1" Type="ws" Target="worksheets/sheet1.xml"/>' \
+                                  '<Relationship Id="rId2" Type="ws" Target="worksheets/sheet2.xml"/></Relationships>',
+  "xl/sharedStrings.xml" => '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' \
+                            "<si><t>Nome</t></si><si><t>Valor</t></si><si><t>Parafuso</t></si></sst>",
+  "xl/styles.xml" => '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' \
+                     '<numFmts count="1"><numFmt numFmtId="164" formatCode="00000000"/></numFmts>' \
+                     '<cellXfs count="6"><xf numFmtId="0"/><xf numFmtId="3"/><xf numFmtId="2"/>' \
+                     '<xf numFmtId="164"/><xf numFmtId="10"/><xf numFmtId="14"/></cellXfs></styleSheet>',
+  "xl/worksheets/sheet1.xml" => '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' \
+                                '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>' \
+                                '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>1234.5</v></c></row>' \
+                                '<row r="3"><c r="A3"><v>13000222</v></c><c r="B3" s="1"><v>13000222</v></c>' \
+                                '<c r="C3" s="2"><v>1234.5</v></c><c r="D3" s="3"><v>222</v></c>' \
+                                '<c r="E3" s="4"><v>0.125</v></c><c r="F3" s="5"><v>45658</v></c>' \
+                                '<c r="G3" t="inlineStr"><is><t>0013000222</t></is></c></row></sheetData></worksheet>',
+  "xl/worksheets/sheet2.xml" => '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' \
+                                '<row r="1"><c r="A1" t="inlineStr"><is><t>Total geral</t></is></c></row></sheetData></worksheet>'
+)
+
+def jnlp_for(arquivo)
+  args = ["-arquivo=#{arquivo}", "-notifyURL=#{BASE}/notify", "-auditURL=#{BASE}/audit", "-checkin=#{BASE}/checkin?cdfile=1",
+          "-tempCleanerUrl=#{BASE}/cleaner", "-isutf8=0", "-disableprint=2", "-permission=2"]
+  "<jnlp><application-desc main-class=\"com.se.app.FileLoader\">" +
+    args.map { |a| "<argument>#{[a].pack('m0')}</argument>" }.join + "</application-desc></jnlp>"
+end
+
+HITS = Queue.new # caminhos pedidos ao servidor (para conferir avisos/checkin)
+server = TCPServer.new("127.0.0.1", 0)
+HTTP_PORT = server.addr[1]
+BASE = "http://127.0.0.1:#{HTTP_PORT}"
+# lançador no formato do SoftExpert: URIRegister-<base64 do link .jnlp>$.exe
+EXE_NAME = "URIRegister-#{["#{BASE}/doc/teste"].pack('m0').tr('+/', '-_')}$.exe"
+JNLP = "<jnlp codebase=\"#{BASE}/doc\"><application-desc main-class=\"br.SeViewer\">" \
+       "<argument>#{['-se-authentication-token=abcdef1234567890'].pack('m0')}</argument>" \
+       "<argument>#{['-paramExe="visualizador.exe" "doc.pdf"'].pack('m0')}</argument></application-desc></jnlp>"
+Thread.new do
+  loop do
+    c = server.accept
+    Thread.new(c) do |s|
+      line = s.gets.to_s
+      while (l = s.gets) && l != "\r\n"; end
+      full = line.split[1].to_s
+      HITS << full
+      path = full.split("?").first
+      reader_files = {
+        "/launcher-doc.exe" => ["application/octet-stream", "MZ-lancador-doc",
+                                "URIRegister-#{["#{BASE}/doc/leitor-doc"].pack('m0').tr('+/', '-_')}$.exe"],
+        "/launcher-xlsx.exe" => ["application/octet-stream", "MZ-lancador-xlsx",
+                                 "URIRegister-#{["#{BASE}/doc/leitor-xlsx"].pack('m0').tr('+/', '-_')}$.exe"],
+        "/doc/leitor-doc.jnlp" => ["application/x-java-jnlp-file", jnlp_for("#{BASE}/temp/doc1.docx.gz")],
+        "/doc/leitor-xlsx.jnlp" => ["application/x-java-jnlp-file", jnlp_for("#{BASE}/temp/plan1.xlsx.gz")],
+        "/temp/doc1.docx.gz" => ["application/x-gzip", Zlib.gzip(DOCX)],
+        "/temp/doc1.exp" => ["text/plain", "\"NMTITLE\" \"T\xEDtulo vindo do SoftExpert\"\r\n\"IDDOCUMENT\" \"PRC-001\"\r\n".b],
+        "/temp/plan1.xlsx.gz" => ["application/x-gzip", Zlib.gzip(XLSX)],
+        "/doc/leitor-docantigo.jnlp" => ["application/x-java-jnlp-file", jnlp_for("#{BASE}/temp/antigo.doc.gz")],
+        "/doc/leitor-xlsantigo.jnlp" => ["application/x-java-jnlp-file", jnlp_for("#{BASE}/temp/antigo.xls.gz")],
+        "/temp/antigo.doc.gz" => ["application/x-gzip", Zlib.gzip(File.binread(File.join(ROOT, "tools/fixtures/teste.doc")))],
+        "/temp/antigo.exp" => ["text/plain", "\"NMTITLE\" \"T\xEDtulo vindo do SoftExpert\"\r\n".b],
+        "/temp/antigo.xls.gz" => ["application/x-gzip", Zlib.gzip(File.binread(File.join(ROOT, "tools/fixtures/teste.xls")))],
+        "/notify" => ["text/plain", "ok"], "/audit" => ["text/plain", "ok"],
+        "/checkin" => ["text/plain", "ok"], "/cleaner" => ["text/plain", "ok"]
+      }
+      if (rf = reader_files[path])
+        ctype, body, fname = rf
+        disp = fname ? "Content-Disposition: attachment; filename=\"#{fname}\"\r\n" : ""
+        s.write("HTTP/1.1 200 OK\r\nContent-Type: #{ctype}\r\n#{disp}Content-Length: #{body.bytesize}\r\n" \
+                "Connection: close\r\n\r\n".b + body.b)
+        next s.close
+      end
+      if path == "/launcher.exe"
+        body = "MZ-falso-nao-executavel"
+        s.write("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n" \
+                "Content-Disposition: attachment; filename=\"#{EXE_NAME}\"\r\n" \
+                "Content-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}")
+        next s.close
+      end
+      if path == "/doc/teste.jnlp"
+        s.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-java-jnlp-file\r\n" \
+                "Content-Length: #{JNLP.bytesize}\r\nConnection: close\r\n\r\n#{JNLP}")
+        next s.close
+      end
+      body = PAGES[path] || "<title>404</title>nada"
+      s.write("HTTP/1.1 #{PAGES[path] ? 200 : 404} OK\r\nContent-Type: text/html; charset=utf-8\r\n" \
+              "Content-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}")
+      s.close
+    rescue StandardError
+      nil
+    end
+  end
+end
+
+# ------------------------------------------------------------ app em modo teste
+tmp = Dir.mktmpdir("sesuite-selftest-")
+SuiteSite.load(tmp)
+Settings.load([])
+Settings.config["Capture Paths"] = ["/capture/"]
+Settings.load_split_sizes(File.join(tmp, "split_sizes.json"))
+Settings.load_permissions(File.join(tmp, "permissions.json"))
+Settings.save_permission("#{BASE}/home", "localizacao", "deny") # decisão já salva: não pode perguntar
+Settings.load_prefs(File.join(tmp, "preferences.json"))
+log = LogWriter.new(File.join(tmp, "logs"), console: false, files: true)
+COM.log = ->(m) { log.line("COM", "--", m); warn "COM: #{m}" }
+
+port = TCPServer.new("127.0.0.1", 0).then { |s| p = s.addr[1]; s.close; p }
+ENV["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-port=#{port} --disable-popup-blocking"
+
+UI.init(File.join(ROOT, "icon.ico"), ->(m) { warn "UI: #{m}" })
+app = BrowserApp.new(log: log, chrome_html: File.read(File.join(ROOT, "lib/chrome.html"), encoding: "UTF-8"),
+                     wait_ready: true)
+externals = []
+app.define_singleton_method(:open_external) { |url| externals << url } # não abre nada de verdade
+launched = []
+app.define_singleton_method(:launch_file) { |path, **| launched << path; nil } # não executa nada de verdade
+DocReader.setup(File.join(ROOT, "lib", "viewer"))
+app.reader_on = true
+app.reader_cookies = ->(_url) { "" }
+app.trace_exe = true # rastreio do .exe ligado (como --trace-exe)
+app.trace_dir = File.join(tmp, "logs", "urigeneric")
+
+results = []
+check = lambda do |name, ok, detail = nil|
+  results << [name, ok]
+  puts "#{ok ? 'PASSOU' : 'FALHOU'}  #{name}#{detail && !ok ? "  (#{detail})" : ''}"
+end
+
+def on_ui(timeout = 10, &blk)
+  q = Queue.new
+  UI.post { q << (begin; [blk.call, nil]; rescue Exception => e; [nil, e]; end) }
+  val, err = q.pop(timeout: timeout)
+  raise err if err
+  val
+end
+
+def wait_until(timeout = 10)
+  deadline = Time.now + timeout
+  until Time.now > deadline
+    v = on_ui { yield }
+    return v if v
+    sleep 0.15
+  end
+  nil
+end
+
+runner = Thread.new do
+  Thread.current.report_on_exception = false
+  begin
+    win = wait_until(20) { app.windows.first }
+    check.("janela + ambiente WebView2 criados", !win.nil?)
+    raise "sem janela" unless win
+
+    setup_tab = wait_until(15) { t = win.tabs.first; t if t&.left && t.left.source == SuiteSite::SETUP_URL }
+    check.("primeira abertura pede endereco do SE Suite", !setup_tab.nil? && !SuiteSite.configured?)
+    raise "sem configuracao inicial" unless setup_tab
+    on_ui { setup_tab.left.execute_script("document.getElementById('url').value = 'javascript:alert(1)'; document.getElementById('setup').requestSubmit()") }
+    sleep 0.4
+    check.("configuracao inicial rejeita URL invalida", !SuiteSite.configured? && !File.file?(File.join(tmp, SuiteSite::FILE_NAME)))
+    on_ui { setup_tab.left.execute_script("document.getElementById('url').value = #{JSON.generate("#{BASE}/softexpert/login?page=home")}; document.getElementById('setup').requestSubmit()") }
+    check.("configuracao inicial salva link normalizado localmente", !!wait_until(5) { SuiteSite.base_url == "#{BASE}/softexpert" && File.file?(File.join(tmp, SuiteSite::FILE_NAME)) })
+    on_ui { win.navigate_current("#{BASE}/home") }
+    tab1 = wait_until(15) { t = win.tabs.first; t if t&.left && !t.left.data[:loading] && t.left.source.end_with?("/home") }
+    check.("aba inicial carregou #{BASE}/home", !tab1.nil?, on_ui { win.tabs.first&.left&.source })
+    raise "sem aba" unless tab1
+    check.("título da aba vem da página", wait_until(5) { tab1.title == "Home" }, on_ui { tab1.title })
+    check.("zoom 0.8 aplicado", (on_ui { tab1.left.zoom } - 0.8).abs < 0.01, on_ui { tab1.left.zoom })
+    on_ui { tab1.left.execute_script("window.chrome.webview.postMessage({type:'suite_setup',action:'save',url:'https://unexpected.example.test'})") }
+    sleep 0.3
+    check.("pagina do site nao pode alterar servidor configurado", SuiteSite.base_url == "#{BASE}/softexpert" && JSON.parse(File.read(File.join(tmp, SuiteSite::FILE_NAME)))["base_url"] == "#{BASE}/softexpert")
+
+    # ---- menus na barra de abas + tema do Windows
+    chrome = on_ui { win.instance_variable_get(:@chrome) }
+    probe = Queue.new
+    on_ui do
+      chrome.execute_script(<<~JS) { |v| probe << v }
+        JSON.stringify({ menus: [...document.querySelectorAll('.menu-btn')].map(b => b.textContent),
+                         bar: getComputedStyle(document.documentElement).getPropertyValue('--bar').trim(),
+                         dark: matchMedia('(prefers-color-scheme: dark)').matches })
+      JS
+    end
+    info = JSON.parse(probe.pop(timeout: 5) || "{}")
+    check.("menus Opções/Documento/Workflow na barra de abas", info["menus"] == %w[Opções Documento Workflow], info["menus"].inspect)
+    dark = Win32.system_dark?
+    check.("barra de abas segue o tema do Windows (#{dark ? 'escuro' : 'claro'})",
+           info["dark"] == dark && info["bar"] == (dark ? "#2b2d30" : "#f3f3f3"), info.inspect)
+    urls = MainWindow::MENU.flat_map { |_, items| items.compact.map { |i| Array(i[1])[1] } }.compact
+    labels = MainWindow::MENU.to_h { |name, items| [name, items.compact.map { |i| i[0].split(" [").first.split("\t").first }.uniq] }
+    check.("menu Documento = DC010, DC005, DC006 (Mais acessados do sistema)",
+           labels["Documento"] == ["Documento (DC010)", "Matriz documento X posto de cópias (DC005)", "Matriz documento X usuário (DC006)"],
+           labels["Documento"].inspect)
+    check.("menu Workflow = WF008, WF003, WF022 (Mais acessados do sistema)",
+           labels["Workflow"] == ["Tarefas (WF008)", "Inicialização (WF003)", "Workflow (WF022)"], labels["Workflow"].inspect)
+    check.("links dos menus conferidos nos logs/menu do sistema",
+           urls.include?(URL_DC010) && SuiteSite.resolve(URL_DC010) == "#{BASE}/softexpert/workspace?page=1100350,87" &&
+           urls.include?(URL_DC005) && urls.include?(URL_DC006) && urls.include?(URL_WF008) && urls.include?(URL_WF022) &&
+           urls.none? { |u| u.end_with?(",106") }, urls.inspect)
+    # ---- duas linhas: menus+atalhos (y 0..32) e abas (y 32..70); conteúdo começa abaixo
+    on_ui do
+      chrome.execute_script(<<~JS) { |v| probe << v }
+        JSON.stringify({ top: document.getElementById('top-bar').getBoundingClientRect().top,
+                         tabs: document.getElementById('tabs-bar').getBoundingClientRect().top,
+                         tabsBottom: document.getElementById('tabs-bar').getBoundingClientRect().bottom,
+                         menusInTop: !!document.querySelector('#top-bar .menu-btn'),
+                         tabsInTabsBar: !!document.querySelector('#tabs-bar .tab-item'),
+                         icons: [...document.querySelectorAll('#top-bar svg')].map(s => s.parentElement.textContent),
+                         centers: [...document.querySelectorAll('#top-bar button')].map(b => { const r = b.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }),
+                         rightGap: innerWidth - document.querySelector('#shortcuts').getBoundingClientRect().right,
+                         shortcuts: [...document.querySelectorAll('#shortcuts .sc-btn')].map(b => b.textContent) })
+      JS
+    end
+    rows = JSON.parse(probe.pop(timeout: 5) || "{}")
+    check.("1ª linha = menus+atalhos, 2ª linha = abas",
+           rows["top"].to_f.zero? && rows["tabs"].to_f.round == 32 && rows["tabsBottom"].to_f.round == 70 &&
+           rows["menusInTop"] && rows["tabsInTabsBar"], rows.inspect)
+    check.("1ª linha: ícones só em Atualizar/Abrir no navegador e tudo alinhado na mesma altura",
+           rows["icons"] == ["Atualizar", "Abrir no navegador"] && rows["centers"].uniq.size == 1, rows.inspect)
+    check.("Atualizar / Abrir no navegador no canto direito",
+           rows["shortcuts"] == ["Atualizar", "Abrir no navegador"] && rows["rightGap"].to_f < 12, rows.inspect)
+    content_top = on_ui { win.content_rect[1] }
+    check.("conteúdo da aba começa abaixo das duas linhas", content_top == (70 * win.scale).round, content_top)
+    on_ui { chrome.execute_script("[...document.querySelectorAll('.sc-btn')].find(b => b.textContent === 'Abrir no navegador').click()") }
+    check.("clicar num atalho executa o comando", wait_until(5) { externals.any? { |u| u.end_with?("/home") } }, externals.inspect)
+
+    UI.post { win.show_menu("Documento", 60, 30) } # modal: fecha sozinho com WM_CANCELMODE
+    sleep 0.8
+    Win32.call(:PostMessageW, win.hwnd, 0x001F, 0, 0)
+    check.("menu suspenso nativo abre e fecha sem travar", (on_ui(5) { true } rescue false))
+
+    on_ui { tab1.left.execute_script("window.open('/capture/doc.html', 'cap')") }
+    ok = wait_until(10) { tab1.right && tab1.right.source.include?("/capture/doc.html") }
+    check.("popup para Capture Path abre no painel direito (split)", !!ok, on_ui { [tab1.right&.source, win.tabs.size] })
+
+    on_ui { tab1.left.execute_script("var w = window.open('/blank.php', 'stealth_1'); setTimeout(() => { w.location = '/other.html' }, 300)") }
+    tab2 = wait_until(10) { win.tabs.find { |t| t != tab1 && t.left&.source.to_s.include?("/other.html") } }
+    check.("popup blank.php -> outra URL vira nova aba", !tab2.nil?, on_ui { win.tabs.map { |t| t.left&.source } })
+    if tab2
+      check.("popup mantém window.opener", wait_until(5) { tab2.title == "opener-ok" }, on_ui { tab2.title })
+    end
+
+    on_ui { tab1.right&.execute_script("window.close()") }
+    check.("window.close() no painel direito fecha o split", wait_until(8) { tab1.right.nil? }, on_ui { tab1.right&.source })
+
+    n = on_ui { win.tabs.size }
+    on_ui { win.new_tab("#{BASE}/second") }
+    t3 = wait_until(10) { win.tabs.find { |t| t.left&.source.to_s.end_with?("/second") } }
+    check.("nova aba (Ctrl+Shift+N / menu) abre URL", !t3.nil?)
+    on_ui { win.close_tab(t3.id) } if t3
+    check.("fechar aba", wait_until(5) { win.tabs.size == n }, on_ui { win.tabs.size })
+
+    on_ui { tab1.left.execute_script("location.href = 'urigeneric:teste123'") }
+    check.("urigeneric: interceptado e enviado ao sistema", wait_until(5) { externals.include?("urigeneric:teste123") }, externals.inspect)
+
+    on_ui { tab1.left.execute_script("location.href = '/launcher.exe'") }
+    exe = wait_until(10) { launched.first }
+    check.(".exe baixado sozinho em %TEMP%\\urigeneric_* e executado",
+           exe && exe.include?("urigeneric_") && File.read(exe) == "MZ-falso-nao-executavel", launched.inspect)
+    copies = nil
+    10.times { copies = Dir[File.join(tmp, "logs", "urigeneric", "*")]; break if copies.size >= 2; sleep 0.5 }
+    check.("rastreio: cópia do .exe e do .jnlp guardadas em logs/urigeneric",
+           copies.any? { |f| f.end_with?("$.exe") } && copies.any? { |f| f.end_with?("teste.jnlp") }, copies.inspect)
+
+    # ---- permissões: decisão salva é aplicada sem perguntar
+    # (o Chromium só pede permissão para a aba visível, por isso ativa a tab1 antes)
+    on_ui { win.switch_tab(tab1.id) }
+    on_ui do
+      tab1.left.execute_script(<<~JS)
+        navigator.geolocation.getCurrentPosition(() => { document.title = 'geo-permitida' },
+                                                 (e) => { document.title = 'geo-erro-' + e.code })
+      JS
+    end
+    t0 = Time.now
+    geo = wait_until(10) { tab1.title == "geo-erro-1" }
+    log.line("TESTE", "--", format("geolocalização respondeu em %.1fs", Time.now - t0))
+    check.("permissão salva (localização bloqueada) aplicada sem perguntar", geo, on_ui { tab1.title })
+
+    # ---- leitor de documentos no app (no lugar do .exe/Word/Excel)
+    hit_log = []
+    hits = -> { hit_log << HITS.pop until HITS.empty?; hit_log }
+    eval_in = lambda do |view, js|
+      q = Queue.new
+      on_ui { view.execute_script(js) { |v| q << v } }
+      q.pop(timeout: 5)
+    end
+    option_items = MainWindow::MENU.assoc("Opções").last.compact
+    check.("Opções: modo removido e rótulo Limpar Permissões simplificado",
+           option_items.none? { |item| item[1] == :toggle_reader } && option_items.any? { |item| item == ["Limpar Permissões", :clear_permissions] } && option_items.any? { |item| item[1] == :extensions })
+    original_setup = app.extension_setup
+    fake_setup = Object.new
+    attempts = Queue.new
+    fake_rows = [{ id: "chrome", label: "Google Chrome", state: "connected", status: "Instalada e sincronizando",
+                   host: true, detected: true, firefox: false, path: File.join(tmp, "fake-extension"), url: "chrome://extensions/" }]
+    fake_setup.define_singleton_method(:bridge=) { |_| }
+    fake_setup.define_singleton_method(:handle) do |message|
+      attempts << message["action"] if message["action"] == "install"
+      response = { type: "extensions", request: message["request"], ok: true, browsers: fake_rows }
+      response[:installed] = { path: fake_rows.first[:path] } if message["action"] == "install"
+      response
+    end
+    app.extension_setup = fake_setup
+    on_ui { win.run_command(:extensions) }
+    extension_tab = wait_until(10) { win.tabs.find { |tab| tab.left&.source == ExtensionSetup::URL } }
+    page_ready = false
+    30.times do
+      page_ready = extension_tab && eval_in.(extension_tab.left, "document.querySelector('.state')?.textContent === 'Instalada e sincronizando'")
+      break if page_ready
+      sleep 0.1
+    end
+    check.("extensão: menu abre tela com diagnóstico recebido do app", page_ready)
+    if extension_tab
+      eval_in.(tab1.left, "window.chrome.webview.postMessage({type:'extensions',action:'install',browser:'chrome'})")
+      sleep 0.2
+      check.("extensão: página do site não pode acionar instalação", attempts.empty?)
+      eval_in.(extension_tab.left, "document.querySelector('.card button').click()")
+      guide_ready = false
+      30.times do
+        guide_ready = eval_in.(extension_tab.left, "!document.getElementById('guide').hidden && document.getElementById('path').value.includes('fake-extension')")
+        break if guide_ready
+        sleep 0.1
+      end
+      check.("extensão: preparação mostra passos e caminho para concluir no navegador", guide_ready && !attempts.empty?)
+      on_ui { win.close_tab(extension_tab.id); win.switch_tab(tab1.id) }
+    end
+    app.extension_setup = original_setup
+    choose_open = lambda do |view, button_id, choice|
+      native_popup = Win32.method(:popup_menu)
+      opened = Queue.new
+      begin
+        Win32.define_singleton_method(:popup_menu) { |*| opened << true; choice }
+        eval_in.(view, "document.getElementById(#{button_id.to_json}).click()")
+        raise "menu não abriu" unless opened.pop(timeout: 5)
+        on_ui { true } # ação do menu processada antes de restaurar o método
+      ensure
+        Win32.define_singleton_method(:popup_menu, native_popup)
+      end
+    end
+    download_from = lambda do |view, button_id, expected, label, extension|
+      path = File.join(tmp, "download-#{label}#{extension}")
+      dialog = Win32.method(:save_file_dialog)
+      suggested_name = nil
+      begin
+        Win32.define_singleton_method(:save_file_dialog) { |_owner, name, *_| suggested_name = name; path }
+        20.times do
+          break if eval_in.(view, "!document.getElementById(#{button_id.to_json}).disabled")
+          sleep 0.1
+        end
+        eval_in.(view, "document.getElementById(#{button_id.to_json}).click()")
+        check.("Fast: botão Baixar salva original #{label}", wait_until(5) { File.file?(path) } && File.binread(path) == expected && File.extname(suggested_name) == extension, suggested_name)
+      ensure
+        Win32.define_singleton_method(:save_file_dialog, dialog)
+      end
+    end
+    # Cookies fictícios via CDP; não navega para o SoftExpert nem usa dados reais.
+    sample = { name: "sesuite_bridge_test", value: "app-fake", url: SuiteSite.origin + "/softexpert",
+               path: "/softexpert", secure: true, httpOnly: true, sameSite: "Strict" }
+    $cdp.call("Storage.setCookies", { cookies: [sample, { name: "unrelated", value: "keep", url: "https://other.example/" }] })
+    cookie_store = SessionBridge::CdpStore.new($cdp)
+    broker = SessionBridge::Coordinator.new(cookie_store)
+    edge = cookie_store.snapshot.map { |c| c.merge("value" => "edge-fake") }
+    response = broker.exchange("client" => "selftest-edge-profile", "cookies" => edge)
+    actual = cookie_store.snapshot.first
+    check.("sessão Edge: CDP importa cookies preservando HttpOnly/Secure/SameSite/caminho", actual && actual["value"] == "edge-fake" && actual["httpOnly"] && actual["secure"] && actual["sameSite"] == "strict" && actual["path"] == "/softexpert" && actual["hostOnly"])
+    $cdp.persist_session_cookies(except_hosts: [SuiteSite.host])
+    persisted = $cdp.call("Storage.getCookies").dig("result", "cookies")
+    check.("sessão Edge: persistência não estende a validade dos cookies compartilhados", cookie_store.snapshot.first["session"] && persisted.any? { |c| c["name"] == "unrelated" && !c["session"] })
+    $cdp.call("Storage.setCookies", { cookies: [sample.merge(value: "app-renewed")] })
+    response = broker.exchange("client" => "selftest-edge-profile", "cookies" => response["cookies"], "ack" => response["ack"])
+    check.("sessão Edge: CDP exporta renovação feita no app", response["cookies"].first["value"] == "app-renewed")
+    broker.exchange("client" => "selftest-edge-profile", "cookies" => [], "ack" => response["ack"])
+    other_cookies = $cdp.call("Storage.getCookies").dig("result", "cookies")
+    check.("sessão Edge: logout exclui cookie exato sem apagar outros sites", cookie_store.snapshot.empty? && other_cookies.any? { |c| c["name"] == "unrelated" && c["value"] == "keep" })
+    n_launched = launched.size
+    on_ui { tab1.left.execute_script("location.href = '/launcher-doc.exe'") }
+    rv = wait_until(15) { tab1.right if tab1.right && DocReader.viewer_page?(tab1.right.source) }
+    check.("leitor: documento abre no painel do app, sem executar o .exe", rv && launched.size == n_launched,
+           on_ui { [tab1.right&.source, launched] })
+    if rv
+      body = nil
+      20.times do
+        body = eval_in.(rv, "(document.getElementById('title').innerText) + ' | ' + ((document.querySelector('#doc-wrap')||{}).innerText||'')").to_s
+        break if body.include?("Procedimento")
+        sleep 0.5
+      end
+      check.("leitor: Word (.docx.gz) exibido com as variáveis do .exp",
+             body.include?("Procedimento de teste") && body.include?("Título vindo do SoftExpert") && body.include?("PRC-001"), body)
+      bottom = eval_in.(rv, "JSON.stringify({ sheets: document.getElementById('sheets').offsetHeight, " \
+                            "gap: innerHeight - document.getElementById('main').getBoundingClientRect().bottom })").to_s
+      binfo = JSON.parse(bottom) rescue {}
+      check.("leitor: no Word não sobra barra no rodapé (documento vai até o fim)",
+             binfo["sheets"] == 0 && binfo["gap"].to_f.abs < 1, bottom)
+      30.times do
+        break if eval_in.(rv, "document.getElementById('doc-wrap')?.dataset.layoutReady === 'true'")
+        sleep 0.1
+      end
+      word_bounds = JSON.parse(eval_in.(rv, <<~JS))
+        (() => {
+          const main = document.getElementById('main'), wrap = document.getElementById('doc-wrap');
+          const page = wrap.querySelector('section.docx'), last = wrap.querySelector('table tr td:last-child');
+          const negative = [...wrap.querySelectorAll('span')].find(el => el.textContent === 'MARGEM ESQUERDA LEGIVEL');
+          const bounds = main.getBoundingClientRect(), style = getComputedStyle(page);
+          return JSON.stringify({ overflow: style.overflow, margin: style.paddingLeft,
+            fits: main.scrollWidth <= main.clientWidth + 2,
+            left: negative.getBoundingClientRect().left >= bounds.left,
+            right: last.getBoundingClientRect().right <= bounds.right,
+            fit: document.getElementById('fit-width').getAttribute('aria-pressed') });
+        })()
+      JS
+      check.("Word: margens preservadas e conteúdo largo/negativo acessível sem corte", word_bounds["overflow"] == "visible" && word_bounds["margin"] == "96px" && word_bounds["left"] && word_bounds["right"] && word_bounds["fits"] && word_bounds["fit"] == "true", word_bounds.inspect)
+      on_ui { win.set_split_ratio(0.85, false) }
+      sleep 0.3
+      check.("Word: ajustar à largura acompanha painel estreito", eval_in.(rv, "document.getElementById('main').scrollWidth <= document.getElementById('main').clientWidth + 2"))
+      eval_in.(rv, "document.dispatchEvent(new KeyboardEvent('keydown', {key:'0',ctrlKey:true})); document.getElementById('zoom-in').click()")
+      check.("Word: zoom manual mantém rolagem para ler tabelas largas", eval_in.(rv, "document.getElementById('zoom-val').textContent === '110%' && document.getElementById('main').scrollWidth > document.getElementById('main').clientWidth && document.getElementById('fit-width').getAttribute('aria-pressed') === 'false'"))
+      eval_in.(rv, "document.getElementById('fit-width').click()")
+      on_ui { win.set_split_ratio(0.7, false) }
+      check.("leitor: SoftExpert avisado (notifyURL e auditURL)",
+             wait_until(5) { hits.().include?("/notify") && hit_log.include?("/audit") }, hits.().inspect)
+      controls = JSON.parse(eval_in.(chrome, "JSON.stringify({ fixed: !!document.querySelector('#split-right-header select'), popup: document.getElementById('btn-promote-split').getAttribute('aria-haspopup'), download: !document.getElementById('btn-download-reader').classList.contains('hidden') })"))
+      items = on_ui { win.reader_menu_items }
+      check.("Fast: opções ocultas no cabeçalho e menu com download", !controls["fixed"] && controls["popup"] == "menu" && controls["download"] && items.map { |i| i[:label] } == ["Abrir no aplicativo original", "Abrir em nova guia", "Abrir em nova janela", "Baixar arquivo"], controls.inspect)
+      on_ui { chrome.execute_script("document.getElementById('btn-promote-split').click()") }
+      sleep 0.8
+      Win32.call(:PostMessageW, win.hwnd, 0x001F, 0, 0)
+      check.("Fast: clicar no ícone abre menu e cancelar mantém o documento", (on_ui(5) { tab1.right == rv && launched.size == n_launched } rescue false))
+      check.("Fast: informações sem fundo e sem botão duplicado no painel",
+             eval_in.(rv, "[...document.querySelectorAll('.badge')].every(el => getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)') && document.getElementById('reader-actions').hidden"))
+      saved_doc = File.join(tmp, "baixado.docx")
+      save_dialog = Win32.method(:save_file_dialog)
+      dialogs = []
+      begin
+        Win32.define_singleton_method(:save_file_dialog) { |*args| dialogs << args; saved_doc }
+        eval_in.(chrome, "document.getElementById('btn-download-reader').click()")
+        check.("Fast: download pelo botão do painel preserva o original", wait_until(5) { File.file?(saved_doc) } && File.binread(saved_doc) == DOCX && dialogs.size == 1)
+        choose_open.(chrome, "btn-promote-split", 4)
+        check.("Fast: menu Baixar arquivo abre o salvamento", dialogs.size == 2 && File.binread(saved_doc) == DOCX)
+        session = on_ui { app.reader_sessions[rv.data[:reader_id]][:session] }
+        session[:download_allowed] = false
+        on_ui { app.reader_message({ "doc" => rv.data[:reader_id], "action" => "download" }, rv) }
+        check.("Fast: salvar desativado impede download também no backend", dialogs.size == 2)
+        blocked_ui = false
+        20.times do
+          blocked_ui = eval_in.(chrome, "!document.getElementById('btn-download-reader').classList.contains('hidden') && document.getElementById('btn-download-reader').disabled && document.getElementById('btn-download-reader').title.includes('SoftExpert') && document.getElementById('btn-download-reader').textContent.includes('Baixar')")
+          break if blocked_ui
+          sleep 0.1
+        end
+        check.("Fast: botão permanece visível e explica bloqueio de download", blocked_ui && on_ui { win.reader_menu_items.last[:disabled] })
+        session[:download_allowed] = true
+        Win32.define_singleton_method(:save_file_dialog) { |*| nil }
+        on_ui { app.reader_message({ "doc" => rv.data[:reader_id], "action" => "download" }, rv) }
+        check.("Fast: cancelar download preserva o documento", File.binread(saved_doc) == DOCX)
+        Win32.define_singleton_method(:save_file_dialog) { |*| File.join(tmp, "pasta-inexistente", "arquivo.docx") }
+        on_ui { app.reader_message({ "doc" => rv.data[:reader_id], "action" => "download" }, rv) }
+        failure_shown = false
+        20.times do
+          failure_shown = eval_in.(rv, "!document.getElementById('download-status').hidden && document.getElementById('download-status').textContent.includes('Não foi possível salvar')")
+          break if failure_shown
+          sleep 0.1
+        end
+        check.("Fast: falha ao salvar mostra motivo e libera nova tentativa", failure_shown && on_ui { !app.reader_sessions[rv.data[:reader_id]][:downloading] })
+      ensure
+        Win32.define_singleton_method(:save_file_dialog, save_dialog)
+      end
+      choose_open.(chrome, "btn-promote-split", 1)
+      check.("leitor: botão 'Abrir no aplicativo original' executa o lançador",
+             wait_until(8) { launched.size == n_launched + 1 && File.read(launched.last) == "MZ-lancador-doc" }, launched.inspect)
+
+      on_ui { tab1.left.execute_script("location.href = '/launcher-xlsx.exe'") }
+      first_id = DocReader.doc_id_of(on_ui { rv.source })
+      ok = wait_until(15) do
+        src = tab1.right&.source.to_s
+        DocReader.viewer_page?(src) && DocReader.doc_id_of(src) != first_id
+      end
+      check.("leitor: novo documento substitui o anterior (temporários limpos)",
+             ok && wait_until(5) { hits.().include?("/cleaner") }, hits.().inspect)
+      table = nil
+      20.times do
+        table = eval_in.(tab1.right, "JSON.stringify({ t: (document.querySelector('table.grid')||{}).innerText||'', " \
+                                     "s: [...document.querySelectorAll('#sheets button')].map(b => b.textContent) })").to_s
+        break if table.include?("Parafuso")
+        sleep 0.5
+      end
+      tinfo = JSON.parse(table) rescue {}
+      check.("leitor: Excel (.xlsx.gz) exibido como planilha, com abas",
+             tinfo["t"].to_s.include?("Parafuso") && tinfo["t"].to_s.include?("1234,5") && tinfo["s"] == %w[Plan1 Resumo], table)
+      download_from.(chrome, "btn-download-reader", XLSX, "planilha", ".xlsx")
+      numbers = eval_in.(tab1.right, "[...document.querySelectorAll('table.grid tbody tr:nth-child(3) td:not(.rowh)')].map(c => [c.textContent, c.classList.contains('num')])")
+      check.("Excel: formatos da célula preservam código numérico sem separadores artificiais",
+             numbers == [["13000222", true], ["13.000.222", true], ["1234,50", true], ["00000222", true], ["12,50%", true], ["01/01/2025", true], ["0013000222", false]], numbers.inspect)
+      eval_in.(tab1.right, "document.querySelectorAll('#sheets button')[1].click()")
+      sleep 0.5
+      t2 = eval_in.(tab1.right, "(document.querySelector('table.grid')||{}).innerText||''").to_s
+      check.("leitor: trocar de aba da planilha", t2.include?("Total geral"), t2)
+
+      on_ui { win.close_split(tab1) }
+      sha = Digest::SHA1.hexdigest(XLSX)
+      check.("leitor: ao fechar, faz o checkin com tamanho e hash do arquivo",
+             wait_until(5) { hits.().any? { |h| h.start_with?("/checkin?") && h.include?("nrsize=#{XLSX.bytesize}") && h.include?("nmfilehash=#{sha}") } },
+             hit_log.grep(/checkin/).inspect)
+      check.("leitor: checkin só uma vez (o 1º documento foi para o aplicativo original)",
+             hit_log.count { |h| h.start_with?("/checkin") } == 1, hit_log.grep(/checkin/).inspect)
+
+      # ---- modo Normal/Fast + protocolo sesuite-file-net: (SoftExpert chama direto depois do 1º uso)
+      poll = ->(&b) { 20.times { return true if b.call; sleep 0.25 }; false }
+      mode_text = -> { eval_in.(chrome, "document.getElementById('mode-btn').textContent").to_s }
+      check.("botão de modo na 1ª linha mostra 'Fast' (negrito)",
+             mode_text.() == "Fast" && eval_in.(chrome, "getComputedStyle(document.getElementById('mode-btn')).fontWeight").to_s == "700",
+             mode_text.())
+      proto = "sesuite-file-net:#{["#{BASE}/doc/leitor-doc"].pack('m0')}"
+      on_ui { tab1.left.execute_script("location.href = #{proto.to_json}") }
+      ok = wait_until(15) { tab1.right && DocReader.viewer_page?(tab1.right.source) }
+      check.("modo Fast: sesuite-file-net: abre no leitor do app (não vai para o Word)",
+             ok && !externals.include?(proto), on_ui { [tab1.right&.source, externals.last] })
+      moving_view = on_ui { tab1.right }
+      moving_id = on_ui { moving_view.data[:reader_id] }
+      40.times do
+        break if eval_in.(moving_view, "!!document.querySelector('#doc-wrap') && typeof document.getElementById('zoom-in').onclick === 'function'")
+        sleep 0.1
+      end
+      eval_in.(moving_view, "document.dispatchEvent(new KeyboardEvent('keydown', {key:'0',ctrlKey:true})); document.getElementById('zoom-in').click()")
+      choose_open.(chrome, "btn-promote-split", 2)
+      moving_tab = wait_until(5) { win.tabs.find { |t| t.left == moving_view } }
+      check.("Fast: abrir em guia move o leitor sem recarregar", moving_tab && on_ui { tab1.right.nil? && app.reader_sessions.key?(moving_id) })
+      standalone_ready = false
+      20.times do
+        standalone_ready = eval_in.(moving_view, "document.getElementById('zoom-val').textContent === '110%' && !document.getElementById('reader-actions').hidden && !document.querySelector('#reader-actions select') && document.getElementById('open-original').getAttribute('aria-haspopup') === 'menu'")
+        break if standalone_ready
+        sleep 0.1
+      end
+      check.("Fast: guia preserva zoom e mostra ações próprias", standalone_ready,
+             eval_in.(moving_view, "JSON.stringify({zoom: document.getElementById('zoom-val').textContent, hidden: document.getElementById('reader-actions').hidden, menu: document.getElementById('open-original').getAttribute('aria-haspopup')})"))
+      download_from.(moving_view, "download", DOCX, "guia", ".docx")
+      choose_open.(moving_view, "open-original", 3)
+      reader_window = wait_until(8) { app.windows.find { |w| w != win && w.tabs.include?(moving_tab) } }
+      check.("Fast: abrir em nova janela mantém a mesma view e sessão", reader_window && on_ui { moving_view.data[:win] == reader_window && app.reader_sessions.key?(moving_id) })
+      if reader_window
+        download_from.(moving_view, "download", DOCX, "janela", ".docx")
+        choose_open.(moving_view, "open-original", 3)
+        next_reader_window = wait_until(8) { app.windows.find { |w| w != win && w != reader_window && w.tabs.include?(moving_tab) } }
+        check.("Fast: mover única guia para nova janela aguarda a transferência", next_reader_window && on_ui { !app.windows.include?(reader_window) && !moving_view.closed? })
+        reader_window = next_reader_window if next_reader_window
+        options = on_ui { reader_window.reader_menu_items[2][:items] }
+        check.("Fast: submenu oferece janela já aberta", options.any? { |i| i[:window] == win.hwnd.to_s }, options.inspect)
+        choose_open.(moving_view, "open-original", 4)
+        check.("Fast: enviar para janela existente preserva sessão e fecha janela vazia", wait_until(8) { win.tabs.include?(moving_tab) && !app.windows.include?(reader_window) && app.reader_sessions.key?(moving_id) })
+      end
+      on_ui { win.close_tab(moving_tab.id); win.switch_tab(tab1.id) }
+      check.("Fast: fechar leitor movido libera a sessão", wait_until(5) { !app.reader_sessions.key?(moving_id) })
+
+      eval_in.(chrome, "document.getElementById('mode-btn').click()")
+      check.("clicar no botão troca para 'Normal' e salva a preferência",
+             wait_until(5) { !app.reader_on } && poll.() { mode_text.() == "Normal" } && Settings.pref("modo") == "Normal",
+             [app.reader_on, mode_text.(), Settings.pref("modo")].inspect)
+      on_ui { tab1.left.execute_script("location.href = #{proto.to_json}") }
+      check.("modo Normal: sesuite-file-net: vai para o aplicativo padrão",
+             wait_until(5) { externals.include?(proto) } && on_ui { tab1.right.nil? }, externals.last)
+      eval_in.(chrome, "document.getElementById('mode-btn').click()")
+check.("clicar de novo volta para 'Fast'", wait_until(5) { app.reader_on } && poll.() { mode_text.() == "Fast" }, mode_text.())
+
+# ---- formatos antigos (.doc/.xls) convertidos pelo Word/Excel da máquina (só se instalados)
+if OfficeConvert.available?("Word") && OfficeConvert.available?("Excel")
+  { "docantigo" => ["DOC", "iframe.pdf"], "xlsantigo" => ["XLS", "table.grid"] }.each do |name, (label, sel)|
+    on_ui { win.close_split(tab1) }
+    p2 = "sesuite-file-net:#{["#{BASE}/doc/leitor-#{name}"].pack('m0')}"
+    on_ui { tab1.left.execute_script("location.href = #{p2.to_json}") }
+    v = wait_until(15) { tab1.right if tab1.right && DocReader.viewer_page?(tab1.right.source) }
+    state = nil
+    120.times do # Word/Excel frio pode levar ~10 s
+      state = v && eval_in.(v, "JSON.stringify({ kind: document.getElementById('kind').textContent, " \
+                               "ok: !!document.querySelector(#{sel.to_json}), " \
+                               "txt: (document.querySelector('table.grid')||{}).innerText||'', " \
+                               "st: (document.querySelector('#status .big')||{}).innerText||'' })").to_s
+      break if state.to_s.include?('"ok":true')
+      sleep 0.5
+    end
+    info = JSON.parse(state.to_s) rescue {}
+    extra = label == "XLS" ? info["txt"].to_s.include?("Parafuso") : true
+    check.("leitor: #{label} antigo convertido pelo #{label == 'DOC' ? 'Word (PDF)' : 'Excel (planilha)'} e exibido",
+           info["ok"] && info["kind"] == label && extra, state)
+    original_ext = label.downcase
+    download_from.(chrome, "btn-download-reader", File.binread(File.join(ROOT, "tools/fixtures/teste.#{original_ext}")), "convertido-#{original_ext}", ".#{original_ext}")
+  end
+  on_ui { win.close_split(tab1) }
+else
+  puts "(Word/Excel não instalados: cenários de .doc/.xls pulados)"
+end
+    end
+
+    on_ui { win.set_split_ratio(0.5, false) } # sem split: não deve quebrar
+    on_ui { win.open_url_in_split(tab1, "#{BASE}/capture/doc.html") }
+    check.("abrir URL no split programaticamente", wait_until(8) { tab1.right&.source.to_s.include?("/capture/") })
+    on_ui { win.switch_tab(tab1.id) } # a divisória só existe na aba ativa
+    on_ui { win.set_split_ratio(0.4, true) }
+    check.("tamanho do split memorizado", (Settings.split_ratio_for("#{BASE}/capture/doc.html") - 0.4).abs < 0.001)
+
+    if tab2
+      on_ui { win.handle_tab_drag_end("id" => tab2.id, "outside" => true) }
+      w2 = wait_until(10) { app.windows.find { |w| w != win && w.tabs.include?(tab2) } }
+      check.("arrastar aba para fora -> nova janela (sem recarregar)", !w2.nil?, on_ui { app.windows.size })
+      check.("aba movida continua na mesma página", w2 && on_ui { tab2.left.source.include?("/other.html") && tab2.title == "opener-ok" })
+      if w2
+        # modo Normal/Fast é por janela: trocar na janela nova não mexe na original
+        before = on_ui { [win.reader_on, w2.reader_on] }
+        on_ui { w2.run_command(:toggle_reader) }
+        after = on_ui { [win.reader_on, w2.reader_on] }
+        check.("modo Normal/Fast é por janela (trocar numa não muda a outra)",
+               before[0] == before[1] && after[0] == before[0] && after[1] == !before[1], [before, after].inspect)
+        proto2 = "sesuite-file-net:#{["#{BASE}/doc/leitor-doc"].pack('m0')}"
+        sent = externals.count(proto2)
+        on_ui { tab2.left.execute_script("location.href = #{proto2.to_json}") }
+        check.("janela em Normal manda sesuite-file-net: ao aplicativo padrão (a outra segue em Fast)",
+               !after[1] && after[0] && wait_until(5) { externals.count(proto2) > sent }, [after, externals.last].inspect)
+      end
+    end
+
+# ---- logger cai no meio da sessão: páginas novas não podem ficar pausadas ("Depurador pausado")
+$cdp.simulate_failure!
+sleep 2.5
+on_ui { win.new_tab("#{BASE}/second?depois-da-queda") }
+t4 = wait_until(15) { win.tabs.find { |t| t.left&.source.to_s.include?("depois-da-queda") } }
+check.("logger caiu e reconectou: página nova abre normalmente (não fica pausada)",
+       t4 && wait_until(8) { t4.title == "Segunda" }, on_ui { t4&.title })
+sleep 1
+  rescue Exception => e
+    check.("execução do teste", false, "#{e.class}: #{e.message} @ #{e.backtrace&.first}")
+  ensure
+    sleep 0.5
+    on_ui { app.windows.dup.each(&:close_window) } rescue nil
+    sleep 2
+    UI.post { UI.quit }
+  end
+end
+
+# Igual ao app.rb: logger DevTools conectado antes da primeira janela (pausa cada alvo novo
+# até o logger liberar — o teste confirma que isso não trava popups).
+cdp = CdpLogger.new(port: port, log: log, hook_js: File.read(File.join(ROOT, "lib/hook.js"), encoding: "UTF-8"),
+                    on_ready: -> { UI.post { app.mark_ready } })
+$cdp = cdp
+app.start(File.join(ROOT, "vendor", "WebView2Loader.dll"), File.join(tmp, "data")) do
+  cdp.start
+  app.new_window(url: SuiteSite.homepage)
+end
+UI.run
+runner.join(5)
+cdp.stop
+log.close
+
+text = File.read(log.text_path, encoding: "UTF-8")
+check.("log: navegação da aba inicial registrada", text.match?(%r{\[NAV\s*\].*/home}))
+check.("log: window.open do popup registrado (POPUP)", text.include?("[POPUP   ]") && text.include?("/capture/doc.html"))
+check.("log: clique/JS do hook.js chega no log (JS-OPEN)", text.include?("[JS-OPEN ]"))
+check.("log: urigeneric registrado como PROTO", text.match?(/\[PROTO\s*\].*urigeneric:teste123/))
+check.("log: navegação DENTRO do popup registrada", text.match?(%r{\[NAV\s*\].*/other\.html}))
+check.("log: requisições do popup registradas", text.match?(%r{\[REQ\s*\].*GET Document .*/other\.html}))
+check.("log: permissão registrada (PERM)", text.match?(/\[PERM\s*\].*localizacao bloqueada \(decisão salva\)/))
+check.("rastreio: link .jnlp decodificado do nome do .exe", text.include?("link .jnlp decodificado: #{BASE}/doc/teste.jnlp"))
+check.("rastreio: argumentos do .jnlp decodificados, token mascarado",
+       text.include?("main-class: br.SeViewer") && text.include?('-paramExe="visualizador.exe" "doc.pdf"') &&
+       text.include?("token=abcdef…(16)") && !text.include?("abcdef1234567890"),
+       text.lines.grep(/EXE-JNLP/).join)
+check.("log: logger reconectou e voltou a registrar depois da queda",
+       text.include?("reconectando") && text.scan("conectado ao DevTools").size >= 2 && text.match?(%r{[NAV *].*depois-da-queda}),
+       text.lines.grep(/CDP  |depois-da-queda/).first(6).join)
+check.("log: sem erros internos", !text.match?(/ERRO|CDP-ERR/), text.lines.grep(/ERRO|CDP-ERR/).first(3).join)
+
+passed = results.count { |_, ok| ok }
+puts "\n#{passed}/#{results.size} cenários passaram  (logs em #{tmp})"
+exit(passed == results.size ? 0 : 1)

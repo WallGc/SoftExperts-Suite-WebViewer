@@ -1,0 +1,80 @@
+name: Windows Release
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag existente, por exemplo v1.2.0'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test
+        shell: pwsh
+        run: |
+          gem install minitest --no-document
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/app-paths-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/suite-site-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/initial-setup-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/hidden-process-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/session-bridge-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/extension-setup-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/edge-cookies-test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/edge-background-test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/extension-popup-test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -File tools/installer-test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -File tools/updater-test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build
+        shell: powershell
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          .\scripts\build-release.ps1 -Repository $env:RELEASE_REPO -Version $env:RELEASE_TAG
+      - name: Native host smoke test
+        shell: pwsh
+        run: |
+          $source = Get-ChildItem dist -Directory -Filter 'build-*' | Select-Object -First 1
+          ruby tools/native-host-smoke.rb "$($source.FullName)/source/vendor/SESuiteSessionHost.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (Get-Content release.json -Raw | ConvertFrom-Json).version
+          ruby tools/installer-exe-smoke.rb "../dist/release-$version/SESuite-WebViewer-Setup.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG -creplace '^v', ''
+          $files = Get-ChildItem "dist/release-$version" -File | ForEach-Object FullName
+          gh release create $env:RELEASE_TAG @files --verify-tag --draft --title "SE Suite WebViewer $version" --generate-notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

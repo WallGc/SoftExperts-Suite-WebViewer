@@ -1,0 +1,49 @@
+SE Suite WebViewer — Sessão SoftExpert para Microsoft Edge
+
+INSTALAÇÃO (uma vez por usuário)
+1. Extraia o pacote Integracao-Edge.zip.
+2. Abra PowerShell na pasta extraída e execute:
+   powershell -ExecutionPolicy Bypass -File .\instalar.ps1
+3. No Edge, acesse edge://extensions e ative “Modo do desenvolvedor”.
+4. Clique em “Carregar sem compactação” e selecione:
+   %LOCALAPPDATA%\SESuiteWebViewer\EdgeIntegration\extensao
+   (cole o caminho completo, expandindo %LOCALAPPDATA% no Explorador).
+5. A extensão se chama “SE Suite WebViewer — Sessão SoftExpert”. Fixe seu ícone, se desejar.
+6. Abra a versão atual do aplicativo e informe o endereço web do SE Suite na primeira abertura.
+7. No popup da extensão, clique em Autorizar acesso ao SE Suite e confirme o servidor.
+8. A mensagem deve indicar “Sessão sincronizada com o aplicativo”.
+
+COMO USAR
+Na primeira conexão, havendo cookies do SoftExpert no Edge, eles têm prioridade.
+Para começar, use o navegador no qual seu login já está válido. No popup:
+- “Usar sessão do Edge no app” copia a sessão atual do Edge para o app.
+- “Usar sessão do app no Edge” copia a sessão atual do app para o Edge.
+Depois, a sincronização automática acompanha renovações e exclusões nos dois lados.
+Sair da conta em um deles também é propagado para o outro.
+Se uma página já aberta continuar na tela de login, atualize a guia após sincronizar.
+O controle “Sincronizar automaticamente” pausa a integração sem apagar cookies.
+
+ESCOPO E LIMITES
+Somente cookies do host configurado pelo usuário são sincronizados, preservando
+HttpOnly, Secure, SameSite, caminho e validade. Cookies de outros sites, do domínio
+corporativo pai, de perfis privados e cookies particionados ficam fora da integração.
+Um perfil normal do Edge por instância do app. Para trocar de perfil, feche o app.
+Não há sincronização de senhas, localStorage, sessionStorage ou login do provedor SSO.
+Caso a autenticação dependa desses dados, ou o servidor vincule a sessão ao cliente,
+os cookies podem não bastar. Valide a alternância com sua sessão real antes de
+depender da integração no trabalho diário.
+
+A comunicação é local, autenticada e usa Native Messaging. A integração não grava
+valores dos cookies em arquivos: há apenas um descritor com porta e segredo de acesso
+em %LOCALAPPDATA%\SESuiteWebViewer\SessionBridge enquanto o app está aberto.
+
+DIAGNÓSTICO
+- “Integração local indisponível”: execute instalar.ps1 e recarregue a extensão.
+- “Abra a versão do app...” : feche versões antigas e abra o executável -edge.
+- “Outro perfil...” : feche o app e conecte somente o perfil desejado.
+- Uma política corporativa pode permitir extensões mas bloquear Native Messaging.
+  Nesse caso, a TI precisa permitir com.sesuite.webviewer.session; o instalador não muda políticas.
+
+REMOÇÃO
+Remova a extensão em edge://extensions e execute remover.ps1 do pacote.
+Isso não apaga cookies do Edge nem do aplicativo.

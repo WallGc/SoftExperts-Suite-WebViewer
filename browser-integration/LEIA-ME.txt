@@ -1,0 +1,43 @@
+SE Suite WebViewer — Sessão SoftExpert
+
+FORMA MAIS FÁCIL DE INSTALAR
+Abra a versão atualizada do app e vá a Opções > Extensão do navegador.
+Na primeira abertura, informe antes o endereço web do seu SE Suite.
+Escolha Edge, Chrome, Brave, Vivaldi, Opera, Firefox ou Outros Chromium.
+Clique em Instalar extensão. O app prepara tudo no seu usuário, sem administrador.
+Use Copiar pasta e abrir navegador e siga os passos indicados na tela.
+Não é necessário extrair este pacote ao usar a instalação dentro do aplicativo.
+Depois de carregar a extensão, abra seu popup e clique em Autorizar acesso ao SE Suite.
+Confirme a permissão para o servidor configurado no aplicativo.
+
+CHROMIUM (Edge, Chrome, Brave, Vivaldi, Opera e derivados)
+Ative o modo do desenvolvedor na página de extensões do navegador e use
+Carregar sem compactação para selecionar a pasta preparada pelo aplicativo.
+O registro local usa a chave própria do navegador e os caminhos comuns Chrome/Chromium.
+Outros derivados precisam oferecer WebExtensions e Native Messaging compatíveis.
+O aplicativo só confirma funcionamento depois de receber comunicação da extensão.
+
+FIREFOX
+O Firefox usa Gecko, não Chromium, e tem uma versão adaptada com manifesto próprio,
+ID fixo, armazenamento de cookies firefox-default e host Native Messaging Mozilla.
+Para testar: about:debugging#/runtime/this-firefox > Carregar extensão temporária >
+selecione manifest.json na pasta preparada pelo app. Ela permanece até fechar Firefox.
+Firefox comum exige assinatura Mozilla para instalação permanente.
+firefox-nao-assinado.xpi é um pacote de distribuição ainda não assinado: não instala
+permanentemente em Firefox estável. Não alteramos políticas nem verificações de assinatura.
+
+DIAGNÓSTICO NO APP
+- Integração local pronta: componente local registrado, não prova que a extensão está instalada.
+- Encontrada: ID da extensão encontrado nas configurações do perfil, sem modificá-las.
+- Instalada e sincronizando: comunicação recente recebida da extensão.
+- Pausada/desativada: estados mostrados separadamente, sem confundir com ausência.
+- Instalação não confirmada: pode estar ausente, em perfil personalizado ou navegador fechado.
+
+SESSÃO
+Somente cookies do host configurado pelo usuário são compartilhados. Nenhum outro
+domínio ou perfil privado é sincronizado. Cookies particionados e contêineres Firefox
+ficam fora da integração. HttpOnly, Secure, SameSite, caminho e validade são preservados.
+O primeiro perfil conectado fornece a sessão inicial; outros recebem a sessão compartilhada.
+Use os botões do popup para escolher outra sessão manualmente. Logout também é propagado.
+Senhas e armazenamento JavaScript não são compartilhados. A autenticação real do servidor
+pode depender de dados adicionais; valide a alternância entre seus navegadores e o app.

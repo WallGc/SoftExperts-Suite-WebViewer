@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Configurar SE Suite</title><link rel="icon" href="data:,">
+<style>
+  :root { color-scheme:light dark; --bg:#f4f5f7; --card:#fff; --text:#202328; --muted:#626b75; --line:#d8dde4; --accent:#0875ce; }
+  @media(prefers-color-scheme:dark) { :root { --bg:#191c21; --card:#242830; --text:#e8ebef; --muted:#abb4c0; --line:#3c424d; --accent:#68baff; } }
+  * { box-sizing:border-box; } body { margin:0; padding:36px 20px; background:var(--bg); color:var(--text); font:15px/1.55 "Segoe UI",sans-serif; }
+  main { max-width:630px; margin:6vh auto; padding:32px; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+  h1 { font-size:27px; line-height:1.25; margin:0 0 12px; } p { margin:0 0 24px; color:var(--muted); }
+  label { display:block; font-weight:600; margin-bottom:8px; } input { width:100%; padding:12px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); font:inherit; }
+  input:focus-visible,button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; } small { display:block; color:var(--muted); margin-top:9px; }
+  button { margin-top:24px; padding:11px 18px; background:var(--accent); color:var(--bg); border:0; border-radius:6px; cursor:pointer; font:600 15px "Segoe UI",sans-serif; }
+  button:disabled { opacity:.6; cursor:wait; } #message { min-height:24px; margin-top:18px; overflow-wrap:anywhere; } #message[data-error="true"] { color:#d45549; }
+</style></head>
+<body><main>
+  <h1>Conecte seu SE Suite</h1>
+  <p>Informe o endereço usado para acessar o SE Suite da sua organização. Ele será salvo somente neste computador.</p>
+  <form id="setup" novalidate>
+    <label for="url">Endereço web do SE Suite</label>
+    <input id="url" name="url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://suite.exemplo.com/softexpert" required autofocus>
+    <small>Você pode colar o link da página de login. Não inclua usuário ou senha.</small>
+    <button id="save" type="submit">Salvar e abrir SE Suite</button>
+  </form>
+  <div id="message" role="status" aria-live="polite"></div>
+</main><script src="setup.js"></script></body></html>

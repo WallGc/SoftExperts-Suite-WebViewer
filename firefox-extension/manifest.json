@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "SE Suite WebViewer — Sessão SoftExpert",
+  "version": "1.5.1",
+  "description": "Compartilha a sessão do SoftExpert com o SE Suite WebViewer neste computador.",
+  "permissions": ["cookies", "nativeMessaging", "storage", "alarms"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "incognito": "not_allowed",
+  "icons": { "16": "icon.png", "32": "icon.png", "48": "icon.png", "128": "icon.png" },
+  "background": { "scripts": ["browser-config.js", "cookies.js", "background.js"] },
+  "action": { "default_popup": "popup.html", "default_icon": "icon.png", "default_title": "Sessão SE Suite" },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "sessao-softexpert@sesuite-webviewer.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["authenticationInfo", "websiteContent"] }
+    }
+  }
+}

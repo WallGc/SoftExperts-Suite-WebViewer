@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>__sesuite_chrome__</title>
+<style>
+  /* Cores seguem o tema do Windows (o WebView2 repassa claro/escuro via prefers-color-scheme) */
+  :root {
+    --bg: #ffffff; --topbar: #ffffff; --bar: #f3f3f3; --bar-border: #d6d6d6; --text: #1f1f1f; --text-dim: #5f6368;
+    --tab: #e3e3e6; --tab-hover: #d6d6da; --tab-text: #444; --tab-active: #ffffff; --tab-active-text: #111;
+    --btn-hover: #e0e0e3; --dock-bg: #ffffff; --dock-border: #c8c8cc; --dock-text: #333;
+    --input-bg: #ffffff; --close-hover: rgba(0,0,0,.09); --spinner-track: rgba(0,0,0,.15);
+    --divider: #e1e1e3; --grip: rgba(0,0,0,.30); --split-header: #f7f7f8; --split-btn: #444;
+    --accent: #0078d4; --hint-text: #005a9e; --drag-tab: #dbeaf8; --drag-text: #111; color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1e1e24; --topbar: #232428; --bar: #2b2d30; --bar-border: #1f2022; --text: #e0e0e0; --text-dim: #8a8d98;
+      --tab: #383a40; --tab-hover: #43454d; --tab-text: #bbb; --tab-active: #1e1e24; --tab-active-text: #fff;
+      --btn-hover: #3c3e44; --dock-bg: #23262d; --dock-border: #3e4149; --dock-text: #b8c0d0;
+      --input-bg: #141418; --close-hover: rgba(255,255,255,.15); --spinner-track: rgba(255,255,255,.2);
+      --divider: #2b2d30; --grip: rgba(255,255,255,.35); --split-header: #25262a; --split-btn: #d0d0d0;
+      --hint-text: #8cc8ff; --drag-tab: #263850; --drag-text: #fff; color-scheme: dark;
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; font-family: "Segoe UI", Roboto, Arial, sans-serif;
+    font-size: 13px; background-color: var(--bg); color: var(--text); }
+  body.resizing-split { cursor: col-resize !important; }
+  body.dragging-any-tab, body.dragging-any-tab * { cursor: grabbing !important; }
+  .hidden { display: none !important; }
+
+  /* 1ª linha (32px): menus + atalhos  |  2ª linha (38px): abas */
+  #top-bar { display: flex; align-items: center; height: 32px; width: 100%; background-color: var(--topbar);
+    border-bottom: 1px solid var(--bar-border); padding: 0 6px; overflow: hidden; }
+  #menu-bar, #shortcuts { display: flex; align-items: center; height: 100%; gap: 2px; }
+  #mode-btn { margin-left: auto; font-weight: 700; }
+  /* menus e botões da 1ª linha: mesmo tamanho, só texto, centralizados */
+  .menu-btn, .sc-btn { display: flex; align-items: center; height: 26px; padding: 0 10px; border: none; border-radius: 4px;
+    background: transparent; color: var(--text); font-family: inherit; font-size: 12.5px; line-height: 1;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+  .menu-btn:hover, .menu-btn.open, .sc-btn:hover { background-color: var(--btn-hover); }
+  .sc-btn { gap: 6px; }
+  .sc-icon { flex-shrink: 0; display: block; color: var(--text-dim); }
+  .sc-btn:hover .sc-icon { color: var(--text); }
+
+  #tabs-bar { display: flex; align-items: center; height: 38px; width: 100%; background-color: var(--bar);
+    border-bottom: 1px solid var(--bar-border); padding: 0 6px; gap: 4px; }
+  #tabs-list { display: flex; align-items: center; height: 100%; overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: none; gap: 3px; flex: 1; }
+  #tabs-list::-webkit-scrollbar { display: none; }
+
+  .tab-item { display: flex; align-items: center; height: 32px; min-width: 130px; max-width: 240px; padding: 0 10px;
+    background-color: var(--tab); color: var(--tab-text); border-radius: 6px 6px 0 0; border: 1px solid transparent; cursor: pointer;
+    transition: background-color .12s ease, color .12s ease; position: relative; font-size: 12.5px; gap: 8px; }
+  .tab-item:hover { background-color: var(--tab-hover); color: var(--tab-active-text); }
+  .tab-item.active { background-color: var(--tab-active); color: var(--tab-active-text);
+    border-color: var(--bar-border) var(--bar-border) transparent var(--bar-border); font-weight: 500; }
+  .tab-item.active::after { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background-color: var(--accent); border-radius: 6px 6px 0 0; }
+  .tab-item.dragging-tab { opacity: .92; background-color: var(--drag-tab) !important; border-color: var(--accent) !important;
+    color: var(--drag-text) !important; box-shadow: 0 2px 10px rgba(0,0,0,.3); z-index: 5; }
+  .tab-item.detaching-tab { opacity: .65; border: 1px dashed #6cb8ff !important; }
+
+  #tab-drag-hint { display: flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 4px;
+    background-color: rgba(0,120,212,.18); border: 1px solid var(--accent); color: var(--hint-text); font-size: 11.5px;
+    font-weight: 600; white-space: nowrap; pointer-events: none; flex-shrink: 0; }
+  #btn-dock-other-window { display: flex; align-items: center; justify-content: center; height: 26px; padding: 0 9px;
+    border-radius: 4px; border: 1px solid var(--dock-border); background-color: var(--dock-bg); color: var(--dock-text); font-size: 11.5px;
+    font-weight: 500; cursor: pointer; white-space: nowrap; flex-shrink: 0; font-family: inherit; }
+  #btn-dock-other-window:hover, #btn-dock-other-window.drag-over { background-color: var(--accent); border-color: #3aa0ff;
+    color: #fff; font-weight: 600; }
+
+  .tab-spinner { width: 12px; height: 12px; border: 2px solid var(--spinner-track); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin .8s linear infinite; display: none; flex-shrink: 0; }
+  .tab-item.loading .tab-spinner { display: block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .tab-icon { width: 14px; height: 14px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--text-dim); }
+  .tab-item.loading .tab-icon { display: none; }
+  .tab-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab-rename-input { flex: 1; min-width: 80px; width: 100%; background: var(--input-bg); color: var(--tab-active-text);
+    border: 1px solid var(--accent); border-radius: 3px; padding: 2px 5px; font-size: 12px; font-family: inherit; outline: none; user-select: text; }
+  .tab-close { display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 4px;
+    color: var(--text-dim); cursor: pointer; font-size: 14px; line-height: 1; flex-shrink: 0; }
+  .tab-close:hover { background-color: var(--close-hover); color: var(--tab-active-text); }
+  #btn-new-tab { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; background: transparent;
+    border: none; border-radius: 4px; color: var(--text-dim); cursor: pointer; margin-left: 2px; }
+  #btn-new-tab:hover { background-color: var(--btn-hover); color: var(--tab-active-text); }
+
+  #split-divider { position: absolute; top: 70px; bottom: 0; width: 6px; background-color: var(--divider); cursor: col-resize;
+    touch-action: none; display: flex; align-items: center; justify-content: center; z-index: 10; }
+  #split-divider:hover, #split-divider.dragging { background-color: var(--accent); }
+  .split-divider-grip { width: 2px; height: 36px; background-color: var(--grip); border-radius: 1px; pointer-events: none; }
+  #split-right-header { position: absolute; top: 70px; height: 26px; background-color: var(--split-header);
+    border-bottom: 1px solid var(--bar-border); display: flex; align-items: center; justify-content: space-between; padding-left: 8px; }
+  #split-ratio-badge { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+  .split-header-actions { display: flex; align-items: center; height: 100%; margin-left: auto; min-width: 0; }
+  .split-action-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 26px; border: none;
+    cursor: pointer; color: var(--split-btn); background: transparent; flex-shrink: 0; }
+  .split-action-btn.promote:hover { background-color: #0078d4; color: #fff; }
+  .split-action-btn.close { background-color: #c0392b; color: #fff; font-weight: bold; font-size: 13px; }
+  .split-action-btn.close:hover { background-color: #e74c3c; }
+  .split-action-btn.download { width: auto; gap: 5px; padding: 0 8px; font: 12px "Segoe UI", sans-serif; }
+  .split-action-btn.download:hover:not(:disabled) { background: var(--btn-hover); }
+  .split-action-btn:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+  <div id="top-bar">
+    <nav id="menu-bar"></nav>
+    <button id="mode-btn" class="sc-btn" title="">Normal</button>
+    <div id="shortcuts"></div>
+  </div>
+  <header id="tabs-bar">
+    <div id="tabs-list" role="tablist"></div>
+    <div id="tab-drag-hint" class="hidden"></div>
+    <button id="btn-dock-other-window" class="hidden" title="Arraste uma aba até aqui ou clique para enviar a aba ativa para a outra janela aberta">↩ Outra Janela</button>
+    <button id="btn-new-tab" title="Nova Aba (Ctrl+Shift+N)" aria-label="Nova Aba">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.75.75 0 0 1 .75.75v4.5h4.5a.75.75 0 0 1 0 1.5h-4.5v4.5a.75.75 0 0 1-1.5 0v-4.5h-4.5a.75.75 0 0 1 0-1.5h4.5v-4.5A.75.75 0 0 1 8 2z"/></svg>
+    </button>
+  </header>
+
+  <div id="split-divider" class="hidden" title="Arraste para redimensionar o painel"><div class="split-divider-grip"></div></div>
+  <div id="split-right-header" class="hidden">
+    <span id="split-ratio-badge"></span>
+    <div class="split-header-actions">
+      <button id="btn-download-reader" class="split-action-btn download hidden" title="Baixar arquivo original" aria-label="Baixar arquivo original" disabled>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5v9m-3-3 3 3 3-3M2.5 11v2.5h11V11"/></svg>
+        <span>Baixar</span>
+      </button>
+      <button id="btn-promote-split" class="split-action-btn promote" title="Abrir painel em uma Nova Aba">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M8.636 3.5a.5.5 0 0 0-.5-.5H1.5A1.5 1.5 0 0 0 0 4.5v10A1.5 1.5 0 0 0 1.5 16h10a1.5 1.5 0 0 0 1.5-1.5V7.864a.5.5 0 0 0-1 0V14.5a.5.5 0 0 1-.5.5h-10a.5.5 0 0 1-.5-.5v-10a.5.5 0 0 1 .5-.5h6.636a.5.5 0 0 0 .5-.5z"/><path fill-rule="evenodd" d="M16 .5a.5.5 0 0 0-.5-.5h-5a.5.5 0 0 0 0 1h3.793L6.146 9.146a.5.5 0 1 0 .708.708L15 1.707V5.5a.5.5 0 0 0 1 0v-5z"/></svg>
+      </button>
+      <button id="btn-close-split" class="split-action-btn close" title="Fechar painel">✕</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const tabsListEl = $("tabs-list"), hintEl = $("tab-drag-hint"), dockBtn = $("btn-dock-other-window");
+  const dividerEl = $("split-divider"), headerEl = $("split-right-header"), badgeEl = $("split-ratio-badge");
+  const send = (type, data = {}) => window.chrome.webview.postMessage(Object.assign({ type }, data));
+
+  let state = { tabs: [], active: null, split: null, windowCount: 1 };
+  let renamingId = null, drag = null, splitDragging = false, lastRatio = null;
+
+  window.chrome.webview.addEventListener("message", (e) => {
+    const msg = e.data || {};
+    if (msg.type === "state") { state = msg; renderMenus(); renderMode(); render(); }
+    else if (msg.type === "menu_closed") { menuBarEl.querySelectorAll(".open").forEach((b) => b.classList.remove("open")); }
+    else if (msg.type === "rename_start" && state.active) { renamingId = state.active; renderTabs(); }
+  });
+
+  // Botões de menu: Ruby abre o menu suspenso nativo logo abaixo do botão
+  const menuBarEl = $("menu-bar"), shortcutsEl = $("shortcuts");
+  // Ícones dos atalhos da direita (traço na cor do texto, segue o tema)
+  const lineIcon = (paths) =>
+    `<svg class="sc-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" ` +
+    `stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const SHORTCUT_ICONS = {
+    "Atualizar": lineIcon(`<path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89"/><path d="M13.5 2.5v3h-3"/>`),
+    "Abrir no navegador": lineIcon(`<path d="M9.5 2.5h4v4"/><path d="M13.5 2.5L7.5 8.5"/>` +
+      `<path d="M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>`)
+  };
+  let menusKey = "";
+  function renderMenus() {
+    const names = state.menus || [];
+    const key = JSON.stringify([names, state.shortcuts || []]);
+    if (key === menusKey) return;
+    menusKey = key;
+    shortcutsEl.innerHTML = "";
+    (state.shortcuts || []).forEach((sc, index) => {
+      const b = document.createElement("button");
+      b.className = "sc-btn"; b.title = sc.title || sc.label;
+      if (SHORTCUT_ICONS[sc.label]) b.insertAdjacentHTML("beforeend", SHORTCUT_ICONS[sc.label]);
+      b.appendChild(document.createTextNode(sc.label));
+      b.addEventListener("click", () => send("shortcut", { index }));
+      shortcutsEl.appendChild(b);
+    });
+    menuBarEl.innerHTML = "";
+    names.forEach((name) => {
+      const b = document.createElement("button");
+      b.className = "menu-btn"; b.textContent = name;
+      b.addEventListener("click", () => {
+        const r = b.getBoundingClientRect();
+        b.classList.add("open");
+        send("menu", { name, x: r.left, y: r.bottom });
+      });
+      menuBarEl.appendChild(b);
+    });
+  }
+
+  // Modo de abertura dos documentos: Normal (Word/Excel) <-> Fast (leitor do app)
+  const modeBtn = $("mode-btn");
+  function renderMode() {
+    const fast = state.mode === "Fast";
+    modeBtn.textContent = fast ? "Fast" : "Normal";
+    modeBtn.title = fast
+      ? "Modo Fast: documentos abrem aqui no app, em modo leitura. Clique para voltar ao Normal (Ctrl+Alt+M)"
+      : "Modo Normal: documentos abrem no aplicativo padrão (Word, Excel...). Clique para o modo Fast (Ctrl+Alt+M)";
+  }
+  modeBtn.addEventListener("click", () => send("toggle_mode"));
+
+  $("btn-new-tab").addEventListener("click", () => send("new_tab"));
+  dockBtn.addEventListener("click", () => { if (state.active) send("drag_end", { id: state.active, dock: true }); });
+  const openReader = $("btn-promote-split");
+  function renderReaderActions() {
+    const reader = state.reader;
+    const download = $("btn-download-reader");
+    download.classList.toggle("hidden", !reader);
+    download.disabled = !reader?.download;
+    download.title = reader?.downloadReason || "Baixar arquivo original";
+    openReader.title = reader ? "Opções de abertura do documento" : "Abrir painel em uma Nova Aba";
+    openReader.setAttribute("aria-label", openReader.title);
+    if (reader) openReader.setAttribute("aria-haspopup", "menu");
+    else openReader.removeAttribute("aria-haspopup");
+  }
+  openReader.addEventListener("click", () => {
+    const rect = openReader.getBoundingClientRect();
+    if (state.reader) send("reader_action", { action: "abrir_menu", x: rect.left, y: rect.bottom });
+    else send("split_promote");
+  });
+  $("btn-download-reader").addEventListener("click", () => {
+    $("btn-download-reader").disabled = true;
+    send("reader_action", { action: "download" });
+  });
+  $("btn-close-split").addEventListener("click", () => send("split_close"));
+
+  // ---------------------------------------------------------------- divisória do split
+  dividerEl.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    splitDragging = true; lastRatio = null;
+    try { dividerEl.setPointerCapture(e.pointerId); } catch (_) {}
+    dividerEl.classList.add("dragging"); document.body.classList.add("resizing-split");
+  });
+  dividerEl.addEventListener("pointermove", (e) => {
+    if (!splitDragging) return;
+    const ratio = Math.min(0.85, Math.max(0.15, Number((e.clientX / Math.max(400, window.innerWidth)).toFixed(3))));
+    lastRatio = ratio; updateBadge(ratio);
+    send("split_ratio", { ratio, final: false });
+  });
+  const endSplitDrag = (e) => {
+    if (!splitDragging) return;
+    splitDragging = false;
+    try { dividerEl.releasePointerCapture(e.pointerId); } catch (_) {}
+    dividerEl.classList.remove("dragging"); document.body.classList.remove("resizing-split");
+    if (lastRatio !== null) send("split_ratio", { ratio: lastRatio, final: true });
+    lastRatio = null;
+  };
+  dividerEl.addEventListener("pointerup", endSplitDrag);
+  dividerEl.addEventListener("pointercancel", endSplitDrag);
+
+  // ---------------------------------------------------------------- arraste de abas
+  window.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (!drag.dragging) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+      drag.dragging = true;
+      document.body.classList.add("dragging-any-tab");
+      try { document.body.setPointerCapture(drag.pointerId); } catch (_) {}
+      if (drag.id !== state.active) send("switch", { id: drag.id });
+      renderTabs();
+    }
+    // barra de abas ocupa y = 32..70 (abaixo da linha de menus/atalhos)
+    drag.outside = e.clientY > 84 || e.clientY < 18 || e.clientX < -24 || e.clientX > window.innerWidth + 24;
+    let overDock = false;
+    if (!dockBtn.classList.contains("hidden")) {
+      const r = dockBtn.getBoundingClientRect();
+      overDock = e.clientX >= r.left - 4 && e.clientX <= r.right + 4 && e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6;
+      dockBtn.classList.toggle("drag-over", overDock);
+    }
+    drag.dock = overDock;
+    const el = tabsListEl.querySelector(`.tab-item[data-tab-id="${drag.id}"]`);
+    if (el) el.classList.toggle("detaching-tab", drag.outside || overDock);
+
+    const n = state.tabs.length, wins = state.windowCount || 1;
+    let hint = null;
+    if (overDock || (drag.outside && n === 1 && wins > 1)) hint = "↩ Solte para mover a aba para a outra janela";
+    else if (drag.outside && n > 1) hint = "⧉ Solte para expandir em Nova Janela";
+    hintEl.textContent = hint || "";
+    hintEl.classList.toggle("hidden", !hint);
+
+    if (!drag.outside && !overDock && n > 1) {
+      const items = Array.from(tabsListEl.querySelectorAll(".tab-item"));
+      const cur = state.tabs.findIndex((t) => t.id === drag.id);
+      for (let i = 0; i < items.length; i++) {
+        if (i === cur) continue;
+        const r = items[i].getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right &&
+            ((i > cur && e.clientX >= r.left + r.width * 0.35) || (i < cur && e.clientX <= r.right - r.width * 0.35))) {
+          const [moved] = state.tabs.splice(cur, 1);
+          state.tabs.splice(i, 0, moved);
+          renderTabs();
+          send("reorder", { id: drag.id, index: i });
+          break;
+        }
+      }
+    }
+  });
+  const endTabDrag = () => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (!d.dragging) return;
+    document.body.classList.remove("dragging-any-tab");
+    hintEl.classList.add("hidden"); dockBtn.classList.remove("drag-over");
+    send("drag_end", { id: d.id, outside: !!d.outside, dock: !!d.dock });
+    renderTabs();
+  };
+  window.addEventListener("pointerup", endTabDrag);
+  window.addEventListener("pointercancel", endTabDrag);
+
+  // ---------------------------------------------------------------- render
+  function render() {
+    renderReaderActions();
+    badgeEl.classList.toggle("hidden", !!state.reader);
+    renderTabs();
+    dockBtn.classList.toggle("hidden", (state.windowCount || 1) < 2);
+    const tab = state.tabs.find((t) => t.id === state.active);
+    if (tab && tab.split && state.split) {
+      const { leftWidth, rightWidth, resizerWidth } = state.split;
+      dividerEl.classList.remove("hidden");
+      dividerEl.style.left = leftWidth + "px"; dividerEl.style.width = resizerWidth + "px";
+      headerEl.classList.remove("hidden");
+      headerEl.style.left = (leftWidth + resizerWidth) + "px"; headerEl.style.width = rightWidth + "px";
+      updateBadge(tab.ratio);
+    } else {
+      dividerEl.classList.add("hidden"); headerEl.classList.add("hidden");
+    }
+  }
+
+  function updateBadge(ratio) {
+    const l = Math.round((ratio || 0.7) * 100);
+    badgeEl.textContent = `${l}% / ${100 - l}%`;
+  }
+
+  function renderTabs() {
+    if (renamingId && !state.tabs.some((t) => t.id === renamingId)) renamingId = null;
+    tabsListEl.innerHTML = "";
+    state.tabs.forEach((tab) => {
+      const isActive = tab.id === state.active;
+      const dragged = drag && drag.dragging && drag.id === tab.id;
+      const el = document.createElement("div");
+      el.className = "tab-item" + (isActive ? " active" : "") + (tab.loading ? " loading" : "") +
+        (dragged ? " dragging-tab" : "") + (dragged && (drag.outside || drag.dock) ? " detaching-tab" : "");
+      el.dataset.tabId = tab.id;
+      el.title = tab.fullTitle || tab.title || "Nova Aba";
+
+      el.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || e.target.closest(".tab-close") || e.target.closest(".tab-rename-input") || renamingId === tab.id) return;
+        drag = { id: tab.id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, dragging: false, outside: false, dock: false };
+      });
+
+      el.insertAdjacentHTML("beforeend", '<div class="tab-spinner"></div><div class="tab-icon"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M4 0h5.293A1 1 0 0 1 10 .293L13.707 4a1 1 0 0 1 .293.707V14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2zm5.5 1.5v2.5a1 1 0 0 0 1 1h2.5L9.5 1.5z"/></svg></div>');
+
+      if (renamingId === tab.id) {
+        const input = document.createElement("input");
+        input.type = "text"; input.className = "tab-rename-input"; input.maxLength = 60;
+        input.value = tab.fullTitle || tab.title || "";
+        const commit = () => {
+          if (renamingId !== tab.id) return;
+          const val = input.value.trim(); renamingId = null;
+          if (val) send("rename", { id: tab.id, title: val }); else { renderTabs(); send("rename_cancel"); }
+        };
+        input.addEventListener("keydown", (e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") commit();
+          else if (e.key === "Escape") { renamingId = null; renderTabs(); send("rename_cancel"); }
+        });
+        input.addEventListener("blur", commit);
+        input.addEventListener("click", (e) => e.stopPropagation());
+        el.appendChild(input);
+        setTimeout(() => { input.focus(); input.select(); }, 10);
+      } else {
+        const t = document.createElement("span");
+        t.className = "tab-title";
+        t.textContent = (tab.title || "Carregando...").slice(0, 30);
+        t.addEventListener("dblclick", (e) => { e.stopPropagation(); renamingId = tab.id; renderTabs(); });
+        el.appendChild(t);
+      }
+
+      const close = document.createElement("span");
+      close.className = "tab-close"; close.title = "Fechar Aba (Ctrl+W)"; close.innerHTML = "&times;";
+      close.addEventListener("click", (e) => { e.stopPropagation(); send("close", { id: tab.id }); });
+      el.appendChild(close);
+
+      el.addEventListener("click", () => { if (tab.id !== state.active) send("switch", { id: tab.id }); });
+      el.addEventListener("auxclick", (e) => { if (e.button === 1) { e.stopPropagation(); send("close", { id: tab.id }); } });
+      tabsListEl.appendChild(el);
+      if (isActive && !dragged) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+  }
+
+  send("ready");
+})();
+</script>
+</body>
+</html>

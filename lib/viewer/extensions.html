@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>Extensão do navegador</title><link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --bg:#f4f5f7; --card:#fff; --text:#202328; --muted:#626b75; --line:#d8dde4; --accent:#0875ce; --ok:#187346; }
+  @media(prefers-color-scheme:dark) { :root { --bg:#191c21; --card:#242830; --text:#e8ebef; --muted:#abb4c0; --line:#3c424d; --accent:#68baff; --ok:#7cd4a3; } }
+  * { box-sizing:border-box; } body { margin:0; padding:32px; font:14px/1.5 "Segoe UI",sans-serif; color:var(--text); background:var(--bg); }
+  main { max-width:1050px; margin:auto; } h1 { font-size:26px; margin:0 0 8px; } h2 { font-size:17px; margin:0; }
+  p { margin:8px 0 14px; } .muted,small { color:var(--muted); } header { display:flex; gap:18px; align-items:center; justify-content:space-between; }
+  button { cursor:pointer; font:inherit; border:1px solid var(--line); border-radius:6px; padding:8px 13px; background:var(--card); color:var(--text); }
+  button:hover { border-color:var(--accent); } button:disabled { opacity:.55; cursor:wait; } .primary { background:var(--accent); color:var(--bg); border-color:var(--accent); font-weight:600; }
+  #browsers { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:16px; margin:24px 0; }
+  .card,#guide { padding:20px; background:var(--card); border:1px solid var(--line); border-radius:10px; }
+  .card p { margin:7px 0; } .state { font-weight:600; } .state[data-state="connected"],.state[data-state="paused"] { color:var(--ok); }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; } .card small { display:block; }
+  #guide { scroll-margin-top:20px; } #guide h2 { font-size:20px; } #path { display:block; width:100%; padding:10px; margin:12px 0; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:5px; font:13px Consolas,monospace; }
+  #message { min-height:24px; margin:10px 0; } #message.error { color:#da655a; } ol { padding-left:22px; } [hidden] { display:none !important; }
+</style></head>
+<body><main>
+  <header><div><h1>Extensão do navegador</h1><div class="muted">Compartilhe a sessão do SoftExpert com o aplicativo.</div></div><button id="refresh">Verificar novamente</button></header>
+  <p class="muted">Escolha o navegador. O aplicativo prepara a integração e mostra como concluir a instalação.</p>
+  <div id="message" role="status" aria-live="polite">Verificando instalação e conexão...</div>
+  <section id="guide" hidden>
+    <h2 id="guide-title"></h2><p>Integração local preparada. Conclua a instalação no navegador:</p>
+    <ol id="steps"></ol>
+    <input id="path" readonly aria-label="Caminho da extensão">
+    <div class="actions"><button id="continue" class="primary">Copiar pasta e abrir navegador</button><button id="folder">Abrir pasta</button></div>
+    <p id="firefox-note" class="muted" hidden>No Firefox, este pacote permite instalação temporária até fechar o navegador. A instalação permanente exige assinatura da Mozilla.</p>
+    <p class="muted">Depois de instalar ou recarregar a extensão, a conexão será confirmada automaticamente nesta tela.</p>
+  </section>
+  <section id="browsers" aria-label="Navegadores"></section>
+  <small>“Integração local pronta” indica o componente do aplicativo. A instalação da extensão só é confirmada quando encontrada no perfil ou conectada ao app. Nenhuma política do navegador é alterada.</small>
+</main><script src="extensions.js"></script></body></html>

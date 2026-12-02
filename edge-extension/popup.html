@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>SE Suite WebViewer — Sessão SoftExpert</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { width: 330px; margin: 0; padding: 18px; font: 13px "Segoe UI", sans-serif; }
+  h1 { font-size: 17px; margin: 0 0 14px; } p { line-height: 1.5; margin: 10px 0; }
+  #status { padding: 10px; border: 1px solid #8887; border-radius: 6px; }
+  #status[data-ok="true"] { border-color: #25844e; }
+  label { display: flex; align-items: center; gap: 8px; margin: 14px 0; }
+  button { display: block; width: 100%; padding: 9px; margin: 7px 0; cursor: pointer; font: inherit; }
+  small { display: block; color: GrayText; line-height: 1.5; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+</style></head>
+<body>
+  <h1>Sessão SoftExpert</h1>
+  <div id="status" role="status">Verificando conexão...</div>
+  <label><input type="checkbox" id="enabled" checked> Sincronizar automaticamente</label>
+  <button id="authorize" hidden>Autorizar acesso ao SE Suite</button>
+  <button id="sync">Sincronizar agora</button>
+  <button id="edge">Usar sessão deste navegador no app</button>
+  <button id="app">Usar sessão do app neste navegador</button>
+  <p>Na primeira conexão, usamos a sessão do primeiro navegador conectado. Os demais recebem essa sessão. Sair da conta também será sincronizado.</p>
+  <small id="scope">Somente o servidor configurado no aplicativo. Se a página continuar pedindo login após sincronizar, atualize a guia.</small>
+  <script src="popup.js"></script>
+</body></html>

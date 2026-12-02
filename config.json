@@ -1,0 +1,15 @@
+{
+	"Debug": true,
+	"Log": true,
+	"Check Updates": true,
+	"Capture Paths": [
+		"/generic/gn_selection/1.0/gn_selection.php",
+		"/generic/revision/alter/revision_alter_data.php",
+		"/generic/revision/critique/revision_critical_data.php",
+		"/generic/revision/import_revision/import_data.php",
+		"/generic/revision/iso9000/revision_stagman_data_alter.php",
+		"/generic/gn_eletronicfile_view/1.1/view_eletronic_file.php",
+		"/form/efms_exec_html/efms_exec_frame.php",
+		"/training/tr_train/train_instructor_data.php"
+	]
+}
