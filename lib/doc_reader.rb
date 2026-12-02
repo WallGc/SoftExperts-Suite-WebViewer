@@ -23,7 +23,7 @@ require_relative "office_convert"
 module DocReader
   HOST = "leitor.sesuite-webviewer.example"
   ROOT = File.join(Dir.tmpdir, "sesuite-leitor")
-  VIEWER_FILES = %w[viewer.html viewer.js jszip.min.js docx-preview.min.js ssf.js excel-format.js extensions.html extensions.js setup.html setup.js].freeze
+  VIEWER_FILES = %w[viewer.html viewer.js jszip.min.js docx-preview.min.js ssf.js excel-format.js extensions.html extensions.js setup.html setup.js settings.html settings.js].freeze
 
   class Error < StandardError; end
 

@@ -18,7 +18,7 @@ Depois de salvar o endereço, o WebViewer é iniciado. Nas aberturas seguintes, 
 configuração existente permite entrar diretamente no aplicativo. O pacote público não
 contém endereço de organização. O app aceita a raiz ou o link de login, salva a base em
 `site.local.json` e usa esse valor nos menus e na ponte de sessão. A tela pode ser reaberta
-por **Opções > Configurar endereço do SE Suite**. Uma troca de servidor exige fechar todas
+por **Configurações > Geral** (botão **Configurações** na barra superior). Uma troca de servidor exige fechar todas
 as janelas e reabrir, preservando o escopo da sessão que já estava em uso.
 
 Ao abrir o `SESuite-WebViewer-Setup.exe`, um assistente pergunta a **pasta de instalação**
@@ -29,7 +29,7 @@ vazia (ou ser uma instalação existente) e permitir gravação pelo usuário, s
 `C:\Program Files` é recusado com uma mensagem explicativa. Ao final, a tela mostra onde
 os arquivos ficaram e tem o botão **Abrir pasta**. Se já houver uma instalação, o assistente
 a reconhece (pela entrada de desinstalação ou pelo local antigo `%LOCALAPPDATA%\SESuiteWebViewer\App`)
-e a atualiza no mesmo lugar. Depois de instalado, **Opções > Abrir pasta do aplicativo** abre a pasta.
+e a atualiza no mesmo lugar. Depois de instalado, **Configurações > Aplicativo > Abrir pasta** abre a pasta.
 
 O atalho **SE Suite WebViewer** fica direto em "Todos os aplicativos" do menu Iniciar.
 Ele aparece na pesquisa e pode ser fixado no Início ou na barra de tarefas. *Atualizar* e
@@ -98,7 +98,7 @@ releases públicas; não embute tokens e não oferece atualização de repositó
 
 ## Extensões
 
-Na primeira utilização, abra **Opções > Extensão do navegador**, prepare a instalação e
+Na primeira utilização, abra **Configurações > Extensão do navegador**, prepare a instalação e
 confirme o carregamento no navegador. O instalador não pode confirmar essa permissão pelo usuário.
 
 No popup da extensão, clique em **Autorizar acesso ao SE Suite** e confirme a permissão
@@ -182,7 +182,7 @@ git push origin v1.6.0
 O envio de código para `main` não dispara a distribuição. A tag dispara o workflow;
 o clique em **Publish release**, com a versão estável definida como mais recente,
 torna os anexos visíveis para o atualizador. O usuário instalado consulta essa release
-ao abrir o app ou usar **Opções > Verificar atualizações do aplicativo**. Ele baixa o
+ao abrir o app ou usar **Configurações > Aplicativo > Verificar atualizações agora**. Ele baixa o
 pacote completo, valida o SHA-256 e prepara a nova versão. Fechar todas as janelas e
 reabrir ativa a atualização e atualiza os arquivos das extensões já preparadas.
 O usuário final não precisa ter Git, Ruby ou este repositório no computador.

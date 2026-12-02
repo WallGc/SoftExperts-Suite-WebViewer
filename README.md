@@ -30,5 +30,18 @@ será iniciado após salvar essa configuração; nas próximas aberturas, ele ab
 Entre com suas credenciais habituais do SoftExpert Suite. É necessário estar conectado
 à rede ou à VPN da organização quando o servidor exigir esse acesso.
 
-Para alterar o endereço depois, use **Opções > Configurar endereço do SE Suite** e reabra
+Para alterar o endereço depois, use **Configurações > Geral** (botão **Configurações** na barra superior) e reabra
 o aplicativo. Suas configurações e sua sessão ficam salvas apenas no computador local.
+
+O botão **Configurações** na barra superior abre uma janela própria com:
+
+- **Geral**: endereço do SE Suite e modo de abertura de documentos (Normal ou Fast).
+- **Extensão do navegador**: instalação e estado da extensão em cada navegador.
+- **Aplicativo**: atualização automática, verificação manual, pasta do aplicativo e
+  limpeza das permissões salvas.
+
+**Abrir no navegador** leva a página com a sua sessão para o navegador padrão e por isso
+depende da extensão. Sem ela, o botão aparece opaco, e o tooltip leva direto à configuração.
+Quando a página aberta contém um iframe, um botão fixo no canto inferior direito permite
+abri-lo em uma nova guia do navegador. O mesmo vale para **Opções > Iframe no Navegador**
+(Ctrl+P), que fica desabilitado em páginas sem iframe. Esse recurso não exige a extensão.

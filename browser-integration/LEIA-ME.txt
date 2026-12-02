@@ -1,7 +1,7 @@
 SE Suite WebViewer — Sessão SoftExpert
 
 FORMA MAIS FÁCIL DE INSTALAR
-Abra a versão atualizada do app e vá a Opções > Extensão do navegador.
+Abra a versão atualizada do app e vá a Configurações > Extensão do navegador.
 Na primeira abertura, informe antes o endereço web do seu SE Suite.
 Escolha Edge, Chrome, Brave, Vivaldi, Opera, Firefox ou Outros Chromium.
 Clique em Instalar extensão. O app prepara tudo no seu usuário, sem administrador.

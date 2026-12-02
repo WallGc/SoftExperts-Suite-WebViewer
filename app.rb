@@ -159,11 +159,15 @@ begin
     logger.start
     Thread.new do
       app.extension_setup.refresh_installed.each { |error| log.line("EXTENSAO", "--", error) }
-      AppUpdate.start if Settings.config["Check Updates"] != false
+      AppUpdate.start if Settings.config["Check Updates"] != false && Settings.pref("check_updates") != false
     rescue StandardError => e
       log.line("UPDATE", "--", e.message)
     end
-    app.new_window(url: SuiteSite.configured? && ARGV.include?("--extensions") ? ExtensionSetup::URL : SuiteSite.homepage)
+    app.new_window(url: SuiteSite.homepage) do |win|
+      app.open_settings(owner: win.hwnd, section: "extensao") if SuiteSite.configured? && ARGV.include?("--extensions")
+    end
+    # Libera "Abrir no navegador" quando a extensão estiver configurada em algum navegador.
+    app.start_extension_monitor
     Thread.new do
       sleep CDP_WAIT
       UI.post do

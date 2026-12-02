@@ -10,6 +10,7 @@ require_relative "doc_reader"
 require_relative "extension_setup"
 require_relative "app_update"
 require_relative "suite_site"
+require_relative "settings_window"
 
 # Telas e links conferidos nos logs (cliques no menu do próprio SoftExpert, seção "Mais acessados")
 # e no menu do sistema (WorkspaceMenuLogic/getMenusWorkspace) em 25/11/2026.
@@ -127,6 +128,7 @@ end
 class BrowserApp
   attr_reader :env, :windows, :chrome_html
   attr_accessor :session_bridge, :extension_setup, :on_site_configured
+  attr_reader :settings_window
 
   def logger = @log
 
@@ -166,6 +168,68 @@ class BrowserApp
   end
 
   def next_tab_id = "tab_#{@tab_seq += 1}"
+
+  # ---------------------------------------------------------- janela de configurações
+
+  # Uma única janela de configurações; section: geral | extensao | aplicativo
+  def open_settings(owner: nil, section: nil)
+    if @settings_window && !@settings_window.closed?
+      @settings_window.show(section)
+    else
+      @settings_window = SettingsWindow.new(self, owner: owner, section: section)
+    end
+  end
+
+  def settings_closed(win)
+    @settings_window = nil if @settings_window == win
+  end
+
+  # Modo de abertura de documentos escolhido nas configurações: vale para todas as janelas.
+  def apply_reader_mode(fast)
+    @reader_on = fast
+    Settings.save_pref("modo", fast ? "Fast" : "Normal")
+    @windows.each { |w| w.reader_mode = fast }
+    log("LEITOR", "modo padrão alterado nas configurações: #{fast ? 'Fast (leitor do app)' : 'Normal (aplicativo padrão)'}")
+  end
+
+  # Primeiro endereço salvo nas configurações: abas na tela de endereço vão para o SE Suite.
+  def site_configured
+    @windows.each do |win|
+      win.each_view { |view| view.navigate(SuiteSite.homepage) if view.source == SuiteSite::SETUP_URL }
+    end
+  end
+
+  # ---------------------------------------------------------- extensão do navegador
+  # "Abrir no navegador" depende da extensão (leva a sessão ao navegador). O estado é
+  # verificado em segundo plano: a leitura dos perfis dos navegadores não trava a UI.
+
+  def extension_ready? = !!@extension_ready
+
+  def start_extension_monitor(interval: 20)
+    Thread.new do
+      loop do
+        begin
+          @extension_setup.bridge = @session_bridge
+          update_extension_state(@extension_setup.status)
+        rescue StandardError => e
+          log("EXTENSAO", "verificação do estado falhou: #{e.message}")
+        end
+        sleep interval
+      end
+    end
+  end
+
+  # browsers: lista de ExtensionSetup#status (pode vir de qualquer thread)
+  def update_extension_state(browsers)
+    ready = Array(browsers).any? { |b| b[:host] && %w[connected paused update installed].include?(b[:state]) }
+    UI.post do
+      next if ready == @extension_ready
+      @extension_ready = ready
+      log("EXTENSAO", ready ? "extensão configurada: \"Abrir no navegador\" liberado" :
+                             "extensão não configurada: \"Abrir no navegador\" indisponível")
+      broadcast
+    end
+  end
 
   # reader_on: modo Normal/Fast da janela nova (padrão: o da janela de onde veio, ou o salvo)
   def new_window(url: nil, tab: nil, reader_on: @reader_on, &on_ready)
@@ -261,7 +325,7 @@ class BrowserApp
       answer = Win32.ask_yes_no_cancel(win&.hwnd, "#{host} quer:\n\n      #{req.kind_text}\n\n" \
                                                   "Sim  =  Permitir sempre\nNão  =  Bloquear sempre\n" \
                                                   "Cancelar  =  Bloquear só desta vez\n\n" \
-                                                  "(Opções > Limpar permissões salvas desfaz a escolha)",
+                                                  "(Configurações > Aplicativo > Limpar permissões desfaz a escolha)",
                                        "Permissão do site")
       decision = { yes: "allow", no: "deny" }[answer]
       Settings.save_permission(req.uri, req.kind_name, decision) if decision
@@ -515,11 +579,7 @@ class MainWindow
       nil,
       ["Fechar Aba Atual\tCtrl+W", :close_active_tab],
       nil,
-      ["Limpar Permissões", :clear_permissions],
-      ["Extensão do navegador", :extensions],
-      ["Configurar endereço do SE Suite", :suite_setup],
-      ["Verificar atualizações do aplicativo", :app_update],
-      ["Abrir pasta do aplicativo", :open_app_folder],
+      ["Configurações...", :settings],
       ["Sair", :quit]
     ]],
     ["Documento", [
@@ -546,6 +606,9 @@ class MainWindow
     { label: "Atualizar", cmd: :refresh, title: "Atualizar aba e painel (F5)" },
     { label: "Abrir no navegador", cmd: :open_in_browser, title: "Abrir a página atual no navegador padrão (Ctrl+Shift+P)" }
   ].freeze
+
+  # Script que detecta o iframe da página e mostra o botão fixo "Abrir iframe em nova guia".
+  IFRAME_WATCH_JS = File.read(File.join(__dir__, "iframe_watch.js"), encoding: "UTF-8")
 
   def initialize(app, initial_url: nil, initial_tab: nil, reader_on: false, &on_ready)
     @app = app
@@ -663,6 +726,11 @@ class MainWindow
   # x, y: canto inferior esquerdo do botão, em pixels CSS da barra de abas
   def show_menu(name, x, y)
     pop = @popups[name] or return
+    @commands.each do |id, cmd|
+      enabled = command_enabled(cmd)
+      next if enabled.nil?
+      Win32.call(:EnableMenuItem, pop, id, Win32::MF_BYCOMMAND | (enabled ? Win32::MF_ENABLED : Win32::MF_GRAYED))
+    end
     ox, oy = Win32.client_origin_on_screen(@hwnd)
     id = Win32.popup_menu(pop, @hwnd, ox + (x.to_f * @scale).round, oy + (y.to_f * @scale).round)
     @chrome&.post_json(type: "menu_closed")
@@ -722,9 +790,26 @@ class MainWindow
     Win32.call(:DestroyMenu, menu) if menu && menu.to_i != 0
   end
 
+  # true/false para comandos que dependem do estado; nil para os sempre disponíveis.
+  def command_enabled(cmd)
+    case cmd
+    when :iframe_in_browser then !active_iframe_src.nil?
+    when :open_in_browser then @app.extension_ready?
+    end
+  end
+
+  def active_iframe_src = active_tab&.left&.data&.dig(:iframe_src)
+
+  # Aplicado pela janela de configurações (modo padrão para todas as janelas).
+  def reader_mode=(fast)
+    @reader_on = fast
+    sync_chrome
+  end
+
   def run_command(cmd)
     name, arg = Array(cmd)
     case name
+    when :settings then @app.open_settings(owner: @hwnd, section: arg)
     when :rename then start_rename
     when :new_window then @app.new_window(url: SuiteSite.homepage, reader_on: @reader_on)
     when :new_tab_home then new_tab(SuiteSite.homepage)
@@ -742,25 +827,6 @@ class MainWindow
       sync_chrome # botão Normal/Fast na 1ª linha desta janela
       log("LEITOR", "--", "#{window_label}: " + (@reader_on ? "modo Fast: documentos abrem no leitor do app" :
                                                 "modo Normal: documentos abrem no aplicativo padrão (Word, Excel...)"))
-    when :clear_permissions
-      n = Settings.clear_permissions
-      log("PERM", "--", "#{n} permissões salvas apagadas — o site vai perguntar de novo")
-    when :extensions
-      existing = @tabs.find { |tab| tab.left && tab.left.source == ExtensionSetup::URL }
-      tab = existing || new_tab(ExtensionSetup::URL, "Extensão do navegador")
-      switch_tab(tab.id)
-    when :app_update
-      unless AppUpdate.start(interactive: true)
-        Win32.message_box("Atualizações estão disponíveis na versão instalada do aplicativo.")
-      end
-    when :open_app_folder
-      # Instalado: raiz com versões, configurações, sessão e logs; portátil: pasta do exe.
-      folder = defined?(BASE_DIR) ? BASE_DIR : Dir.pwd
-      Process.detach(Process.spawn(File.join(ENV.fetch("WINDIR"), "explorer.exe"), folder.tr("/", "\\")))
-    when :suite_setup
-      existing = @tabs.find { |tab| tab.left && tab.left.source == SuiteSite::SETUP_URL }
-      tab = existing || new_tab(SuiteSite::SETUP_URL, "Configurar SE Suite")
-      switch_tab(tab.id)
     when :quit then @app.windows.dup.each(&:close_window)
     end
   end
@@ -846,10 +912,21 @@ class MainWindow
           loading: !!(t.left.nil? || t.left.data[:loading] || t.right&.data&.dig(:loading)) }
       end,
       active: @active_id, split: @split_css, windowCount: @app.windows.size, menus: MENU.map(&:first),
-      shortcuts: SHORTCUTS.map { |s| { label: s[:label], title: s[:title] } },
+      shortcuts: SHORTCUTS.map { |s| shortcut_state(s) },
+      iframe: !active_iframe_src.nil?,
       mode: @reader_on ? "Fast" : "Normal",
       reader: split_reader_state
     )
+  end
+
+  def shortcut_state(shortcut)
+    state = { label: shortcut[:label], title: shortcut[:title] }
+    if shortcut[:cmd] == :open_in_browser && !@app.extension_ready?
+      state.merge!(disabled: true, tipTitle: "Requer a extensão do navegador",
+                   tipText: "Configure a extensão para abrir a página com a sua sessão no navegador.",
+                   tipAction: "Configurar", tipSection: "extensao")
+    end
+    state
   end
 
   def split_reader_state
@@ -897,6 +974,7 @@ class MainWindow
     when "split_ratio" then set_split_ratio(msg["ratio"], msg["final"])
     when "menu" then UI.post { show_menu(msg["name"], msg["x"], msg["y"]) } # menu é modal: fora do handler
     when "toggle_mode" then UI.post { run_command(:toggle_reader) }
+    when "open_settings" then UI.post { run_command([:settings, msg["section"]]) }
     when "shortcut"
       sc = SHORTCUTS[msg["index"].to_i]
       UI.post { run_command(sc[:cmd]) } if sc
@@ -999,16 +1077,30 @@ class MainWindow
     tab.right&.reload
   end
 
+  # Sem a extensão o navegador abriria sem a sessão: leva às configurações da extensão.
   def open_current_in_browser
+    return run_command([:settings, "extensao"]) unless @app.extension_ready?
     url = active_tab&.left&.source.to_s
     @app.open_external(url) unless url.empty? || url == "about:blank"
   end
 
-  def open_iframe_in_browser
-    v = active_tab&.left or return
-    v.execute_script("(() => { const f = document.querySelector('iframe'); return f ? f.src : null; })()") do |src|
-      UI.post { @app.open_external(src) } if src.is_a?(String) && !src.empty?
-    end
+  # Só há o que abrir quando a página tem um iframe de conteúdo (detectado por iframe_watch.js).
+  def open_iframe_in_browser(view = active_tab&.left)
+    view or return
+    view.execute_script("window.__sesuiteIframeWatch && window.__sesuiteIframeWatch.scan()")
+    src = view.data[:iframe_src]
+    @app.open_external(src) if src
+  end
+
+  def watch_iframes(view)
+    return unless view.data[:role] == :left && view.source.match?(%r{\Ahttps?://}i) && !DocReader.viewer_page?(view.source)
+    view.execute_script(IFRAME_WATCH_JS)
+  end
+
+  def iframe_changed(view, src)
+    src = src.to_s
+    view.data[:iframe_src] = src.match?(%r{\Ahttps?://}i) && src.length < 8192 ? src : nil
+    sync_chrome if view == active_tab&.left
   end
 
   # ---------------------------------------------------------- mover abas entre janelas
@@ -1203,6 +1295,10 @@ class MainWindow
         end
       elsif msg.is_a?(Hash) && msg["type"] == "leitor" && DocReader.viewer_page?(view.source)
         UI.post { @app.reader_message(msg, view) }
+      elsif msg.is_a?(Hash) && msg["type"] == "sesuite_iframe" && view.data[:role] == :left
+        view.data[:win].iframe_changed(view, msg["src"])
+      elsif msg.is_a?(Hash) && msg["type"] == "sesuite_iframe_open" && view.data[:role] == :left
+        UI.post { view.data[:win].open_iframe_in_browser(view) }
       end
     end
     view.on_permission_requested { |req| @app.handle_permission(view.data[:win], req) }
@@ -1216,6 +1312,7 @@ class MainWindow
       return
     end
     view.data[:loading] = true
+    view.data[:iframe_src] = nil
     sync_chrome
 
     case view.data[:role]
@@ -1288,6 +1385,7 @@ class MainWindow
     view.data[:programmatic] = false
     view.zoom = CONTENT_ZOOM if (view.zoom - CONTENT_ZOOM).abs > 0.001
     route_temp(view, view.source, :completed) if view.data[:role] == :temp
+    watch_iframes(view)
     sync_chrome
   end
 

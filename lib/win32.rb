@@ -44,7 +44,9 @@ module Win32
   LR_DEFAULTSIZE = 0x40
   WM_SETICON = 0x0080
   MF_STRING = 0x0
+  MF_ENABLED = 0x0
   MF_GRAYED = 0x1
+  MF_BYCOMMAND = 0x0
   MF_POPUP = 0x10
   MF_SEPARATOR = 0x800
   VK_SHIFT = 0x10
@@ -103,6 +105,8 @@ module Win32
     AppendMenuW: fn(USER32, "AppendMenuW", [V, I, IP, V], I),
     SetMenu: fn(USER32, "SetMenu", [V, V], I),
     CheckMenuItem: fn(USER32, "CheckMenuItem", [V, I, I], I),
+    EnableMenuItem: fn(USER32, "EnableMenuItem", [V, I, I], I),
+    GetWindowRect: fn(USER32, "GetWindowRect", [V, V], I),
     GetKeyState: fn(USER32, "GetKeyState", [I], I),
     GetDpiForWindow: fn(USER32, "GetDpiForWindow", [V], I),
     SetProcessDpiAwarenessContext: fn(USER32, "SetProcessDpiAwarenessContext", [IP], I),

@@ -44,6 +44,34 @@
   .sc-btn { gap: 6px; }
   .sc-icon { flex-shrink: 0; display: block; color: var(--text-dim); }
   .sc-btn:hover .sc-icon { color: var(--text); }
+  /* Botão fixo de configurações, depois dos menus */
+  #settings-btn { margin-right: 4px; }
+  /* Ação indisponível: continua visível, porém opaca; o tooltip explica o motivo */
+  .sc-btn.is-disabled { opacity: .42; cursor: not-allowed; }
+  .sc-btn.is-disabled:hover { background-color: transparent; opacity: .6; }
+
+  /* Tooltip: aparece sobre a linha das abas (a única área da barra visível abaixo dos botões) */
+  #sc-tip { position: fixed; top: 34px; z-index: 50; display: flex; align-items: center; gap: 10px;
+    height: 34px; padding: 0 6px 0 10px; border-radius: 8px; background: #1f2937; color: #f3f4f6;
+    box-shadow: 0 6px 20px rgba(0,0,0,.28), 0 0 0 1px rgba(255,255,255,.06) inset; white-space: nowrap;
+    opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .14s ease, transform .14s ease; }
+  #sc-tip.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+  #sc-tip::before { content: ""; position: absolute; top: -5px; right: var(--arrow-right, 24px); width: 10px; height: 10px;
+    background: #1f2937; transform: rotate(45deg); border-radius: 2px; }
+  #sc-tip .tip-icon { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+    background: rgba(251,191,36,.16); color: #fbbf24; flex-shrink: 0; }
+  #sc-tip .tip-text { display: flex; flex-direction: column; line-height: 1.15; }
+  #sc-tip .tip-title { font-size: 12px; font-weight: 600; }
+  #sc-tip .tip-sub { font-size: 11px; color: #c4c9d2; }
+  #sc-tip .tip-action { height: 24px; padding: 0 10px; border: none; border-radius: 5px; background: #3b82f6; color: #fff;
+    font: 600 11.5px "Segoe UI", sans-serif; cursor: pointer; }
+  #sc-tip .tip-action:hover { background: #2563eb; }
+  @media (prefers-color-scheme: dark) {
+    #sc-tip, #sc-tip::before { background: #f3f4f6; }
+    #sc-tip { color: #111827; box-shadow: 0 6px 20px rgba(0,0,0,.5); }
+    #sc-tip .tip-sub { color: #4b5563; }
+    #sc-tip .tip-icon { background: rgba(217,119,6,.14); color: #b45309; }
+  }
 
   #tabs-bar { display: flex; align-items: center; height: 38px; width: 100%; background-color: var(--bar);
     border-bottom: 1px solid var(--bar-border); padding: 0 6px; gap: 4px; }
@@ -112,6 +140,13 @@
     <button id="mode-btn" class="sc-btn" title="">Normal</button>
     <div id="shortcuts"></div>
   </div>
+  <div id="sc-tip" role="tooltip" aria-hidden="true">
+    <span class="tip-icon"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/>
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg></span>
+    <span class="tip-text"><span class="tip-title"></span><span class="tip-sub"></span></span>
+    <button class="tip-action" type="button"></button>
+  </div>
   <header id="tabs-bar">
     <div id="tabs-list" role="tablist"></div>
     <div id="tab-drag-hint" class="hidden"></div>
@@ -164,22 +199,71 @@
     "Abrir no navegador": lineIcon(`<path d="M9.5 2.5h4v4"/><path d="M13.5 2.5L7.5 8.5"/>` +
       `<path d="M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>`)
   };
+
+  // Tooltip das ações indisponíveis (ex.: "Abrir no navegador" sem a extensão)
+  const tipEl = $("sc-tip");
+  let tipFor = null, tipHide = null;
+  function showTip(button, sc) {
+    clearTimeout(tipHide);
+    tipFor = sc;
+    tipEl.querySelector(".tip-title").textContent = sc.tipTitle || "";
+    tipEl.querySelector(".tip-sub").textContent = sc.tipText || "";
+    const action = tipEl.querySelector(".tip-action");
+    action.textContent = sc.tipAction || "";
+    action.classList.toggle("hidden", !sc.tipAction);
+    tipEl.classList.add("show");
+    tipEl.setAttribute("aria-hidden", "false");
+    const r = button.getBoundingClientRect(), w = tipEl.offsetWidth;
+    const left = Math.max(6, Math.min(window.innerWidth - w - 6, r.right - w));
+    tipEl.style.left = left + "px";
+    tipEl.style.setProperty("--arrow-right", Math.max(10, Math.min(w - 20, left + w - (r.left + r.width / 2) - 5)) + "px");
+  }
+  function hideTip(delay = 160) {
+    clearTimeout(tipHide);
+    tipHide = setTimeout(() => { tipEl.classList.remove("show"); tipEl.setAttribute("aria-hidden", "true"); tipFor = null; }, delay);
+  }
+  tipEl.addEventListener("mouseenter", () => clearTimeout(tipHide));
+  tipEl.addEventListener("mouseleave", () => hideTip());
+  tipEl.querySelector(".tip-action").addEventListener("click", () => {
+    if (tipFor) send("open_settings", { section: tipFor.tipSection });
+    hideTip(0);
+  });
+
   let menusKey = "";
   function renderMenus() {
     const names = state.menus || [];
     const key = JSON.stringify([names, state.shortcuts || []]);
     if (key === menusKey) return;
     menusKey = key;
+    hideTip(0);
     shortcutsEl.innerHTML = "";
     (state.shortcuts || []).forEach((sc, index) => {
       const b = document.createElement("button");
-      b.className = "sc-btn"; b.title = sc.title || sc.label;
+      b.className = "sc-btn" + (sc.disabled ? " is-disabled" : "");
+      if (sc.disabled) {
+        b.setAttribute("aria-disabled", "true");
+        b.setAttribute("aria-label", `${sc.label} — ${sc.tipTitle}`);
+        b.addEventListener("mouseenter", () => showTip(b, sc));
+        b.addEventListener("mouseleave", () => hideTip());
+        b.addEventListener("focus", () => showTip(b, sc));
+        b.addEventListener("blur", () => hideTip());
+      } else {
+        b.title = sc.title || sc.label;
+      }
       if (SHORTCUT_ICONS[sc.label]) b.insertAdjacentHTML("beforeend", SHORTCUT_ICONS[sc.label]);
       b.appendChild(document.createTextNode(sc.label));
-      b.addEventListener("click", () => send("shortcut", { index }));
+      // Indisponível: o clique leva direto à configuração necessária.
+      b.addEventListener("click", () => sc.disabled ? send("open_settings", { section: sc.tipSection }) : send("shortcut", { index }));
       shortcutsEl.appendChild(b);
     });
     menuBarEl.innerHTML = "";
+    // Configurações vem primeiro, antes dos menus suspensos.
+    const settings = document.createElement("button");
+    settings.id = "settings-btn"; settings.className = "menu-btn";
+    settings.title = "Configurações: endereço do SE Suite, extensão do navegador, atualizações e mais";
+    settings.appendChild(document.createTextNode("Configurações"));
+    settings.addEventListener("click", () => send("open_settings"));
+    menuBarEl.appendChild(settings);
     names.forEach((name) => {
       const b = document.createElement("button");
       b.className = "menu-btn"; b.textContent = name;

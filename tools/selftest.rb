@@ -245,7 +245,7 @@ runner = Thread.new do
       JS
     end
     info = JSON.parse(probe.pop(timeout: 5) || "{}")
-    check.("menus Opções/Documento/Workflow na barra de abas", info["menus"] == %w[Opções Documento Workflow], info["menus"].inspect)
+    check.("botão fixo Configurações antes dos menus Opções/Documento/Workflow", info["menus"] == %w[Configurações Opções Documento Workflow], info["menus"].inspect)
     dark = Win32.system_dark?
     check.("barra de abas segue o tema do Windows (#{dark ? 'escuro' : 'claro'})",
            info["dark"] == dark && info["bar"] == (dark ? "#2b2d30" : "#f3f3f3"), info.inspect)
@@ -284,8 +284,50 @@ runner = Thread.new do
            rows["shortcuts"] == ["Atualizar", "Abrir no navegador"] && rows["rightGap"].to_f < 12, rows.inspect)
     content_top = on_ui { win.content_rect[1] }
     check.("conteúdo da aba começa abaixo das duas linhas", content_top == (70 * win.scale).round, content_top)
-    on_ui { chrome.execute_script("[...document.querySelectorAll('.sc-btn')].find(b => b.textContent === 'Abrir no navegador').click()") }
+    # ---- "Abrir no navegador" depende da extensão: visível, opaco e com tooltip até configurar
+    open_button = "[...document.querySelectorAll('.sc-btn')].find(b => b.textContent === 'Abrir no navegador')"
+    disabled = Queue.new
+    on_ui do
+      chrome.execute_script(<<~JS) { |v| disabled << v }
+        (() => { const b = #{open_button}; b.dispatchEvent(new MouseEvent('mouseenter'));
+          const tip = document.getElementById('sc-tip');
+          return JSON.stringify({ cls: b.className, opacity: getComputedStyle(b).opacity, tip: tip.classList.contains('show'),
+            text: tip.textContent.replace(/\s+/g, ' ').trim(), tipTop: tip.offsetTop }); })()
+      JS
+    end
+    state = JSON.parse(disabled.pop(timeout: 5) || "{}")
+    check.("sem extensão: Abrir no navegador fica opaco, com tooltip sobre a linha das abas",
+           state["cls"].to_s.include?("is-disabled") && state["tip"] && state["text"].include?("Requer a extensão") &&
+           state["tipTop"].to_f.between?(32, 40), state.inspect)
+    check.("sem extensão: menu Opções desabilita Abrir no Navegador Padrão", on_ui { win.command_enabled(:open_in_browser) } == false)
+    on_ui { chrome.execute_script("#{open_button}.click()") }
+    settings_open = wait_until(10) { app.settings_window&.view }
+    check.("sem extensão: clicar leva à janela Configurações", !!settings_open && externals.none? { |u| u.end_with?("/home") }, externals.inspect)
+    on_ui { app.settings_window&.close }
+    app.update_extension_state([{ host: true, state: "connected" }])
+    check.("com extensão configurada: botão volta ao normal", !!wait_until(5) { app.extension_ready? && win.command_enabled(:open_in_browser) })
+    sleep 0.3
+    on_ui { chrome.execute_script("#{open_button}.click()") }
     check.("clicar num atalho executa o comando", wait_until(5) { externals.any? { |u| u.end_with?("/home") } }, externals.inspect)
+
+    # ---- iframe: botão fixo e item de menu só quando a página tem iframe
+    check.("iframe detectado na página habilita Iframe no Navegador",
+           !!wait_until(8) { win.active_iframe_src.to_s.end_with?("/frame") && win.command_enabled(:iframe_in_browser) },
+           on_ui { win.active_iframe_src })
+    floating = Queue.new
+    on_ui do
+      tab1.left.execute_script("(() => { const h = document.querySelector('sesuite-iframe-action'); return !!h && getComputedStyle(h).display === 'block' && getComputedStyle(h).position === 'fixed'; })()") { |v| floating << v }
+    end
+    check.("botão fixo de iframe aparece no canto da página", floating.pop(timeout: 5) == true)
+    externals.clear
+    on_ui { win.run_command(:iframe_in_browser) }
+    check.("Iframe no Navegador abre o endereço do iframe", !!wait_until(5) { externals.any? { |u| u.end_with?("/frame") } }, externals.inspect)
+    plain = on_ui { win.new_tab("#{BASE}/second") }
+    loaded = wait_until(10) { plain.left && !plain.left.data[:loading] && plain.left.source.end_with?("/second") }
+    on_ui { win.switch_tab(plain.id) }
+    sleep 0.6
+    check.("página sem iframe: Iframe no Navegador desabilitado", !!loaded && on_ui { win.command_enabled(:iframe_in_browser) } == false)
+    on_ui { win.close_tab(plain.id); win.switch_tab(tab1.id) }
 
     UI.post { win.show_menu("Documento", 60, 30) } # modal: fecha sozinho com WM_CANCELMODE
     sleep 0.8
@@ -348,8 +390,9 @@ runner = Thread.new do
       q.pop(timeout: 5)
     end
     option_items = MainWindow::MENU.assoc("Opções").last.compact
-    check.("Opções: modo removido e rótulo Limpar Permissões simplificado",
-           option_items.none? { |item| item[1] == :toggle_reader } && option_items.any? { |item| item == ["Limpar Permissões", :clear_permissions] } && option_items.any? { |item| item[1] == :extensions })
+    check.("Opções: configurações foram para a janela Configurações",
+           option_items.none? { |item| %i[toggle_reader clear_permissions extensions suite_setup app_update].include?(item[1]) } &&
+           option_items.any? { |item| item[1] == :settings })
     original_setup = app.extension_setup
     fake_setup = Object.new
     attempts = Queue.new
@@ -363,28 +406,31 @@ runner = Thread.new do
       response
     end
     app.extension_setup = fake_setup
-    on_ui { win.run_command(:extensions) }
-    extension_tab = wait_until(10) { win.tabs.find { |tab| tab.left&.source == ExtensionSetup::URL } }
+    on_ui { win.run_command([:settings, "extensao"]) }
+    settings_view = wait_until(10) { v = app.settings_window&.view; v if v && v.source.start_with?(SettingsWindow::URL) }
     page_ready = false
     30.times do
-      page_ready = extension_tab && eval_in.(extension_tab.left, "document.querySelector('.state')?.textContent === 'Instalada e sincronizando'")
+      page_ready = settings_view && eval_in.(settings_view, "!document.getElementById('extensao').hidden && document.querySelector('.state')?.textContent === 'Instalada e sincronizando'")
       break if page_ready
       sleep 0.1
     end
-    check.("extensão: menu abre tela com diagnóstico recebido do app", page_ready)
-    if extension_tab
+    check.("configurações: janela própria abre na seção da extensão com diagnóstico do app", page_ready)
+    if settings_view
       eval_in.(tab1.left, "window.chrome.webview.postMessage({type:'extensions',action:'install',browser:'chrome'})")
       sleep 0.2
       check.("extensão: página do site não pode acionar instalação", attempts.empty?)
-      eval_in.(extension_tab.left, "document.querySelector('.card button').click()")
+      eval_in.(settings_view, "document.querySelector('.browser button').click()")
       guide_ready = false
       30.times do
-        guide_ready = eval_in.(extension_tab.left, "!document.getElementById('guide').hidden && document.getElementById('path').value.includes('fake-extension')")
+        guide_ready = eval_in.(settings_view, "!document.getElementById('guide').hidden && document.getElementById('path').textContent.includes('fake-extension')")
         break if guide_ready
         sleep 0.1
       end
       check.("extensão: preparação mostra passos e caminho para concluir no navegador", guide_ready && !attempts.empty?)
-      on_ui { win.close_tab(extension_tab.id); win.switch_tab(tab1.id) }
+      address = eval_in.(settings_view, "document.querySelector('nav a[data-section=geral]').click(); document.getElementById('site-url').value")
+      check.("configurações: seção Geral mostra o endereço salvo", address == "#{BASE}/softexpert", address.inspect)
+      on_ui { app.settings_window.close }
+      check.("configurações: janela fecha sem afetar as abas", !!wait_until(5) { app.settings_window.nil? && win.tabs.include?(tab1) })
     end
     app.extension_setup = original_setup
     choose_open = lambda do |view, button_id, choice|

@@ -37,4 +37,4 @@ Copy-Item -LiteralPath 'browser-integration\LEIA-ME.txt' -Destination (Join-Path
 Compress-Archive -Path (Join-Path $packagePath 'firefox\*') -DestinationPath (Join-Path $packagePath 'firefox.zip') -Force
 Copy-Item -LiteralPath (Join-Path $packagePath 'firefox.zip') -Destination (Join-Path $packagePath 'firefox-nao-assinado.xpi') -Force
 Compress-Archive -Path (Join-Path $packagePath '*') -DestinationPath 'dist\Extensoes-Navegadores.zip' -Force
-Write-Host 'Pronto. No app: Opcoes > Extensao do navegador.'
+Write-Host 'Pronto. No app: Configuracoes > Extensao do navegador.'
