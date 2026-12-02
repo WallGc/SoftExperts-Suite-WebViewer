@@ -63,6 +63,22 @@ try {
     $three = Make-Package '1.4.0'
     Assert ((Install-Package $three $install $false) -eq '1.4.0') 'Segunda atualizacao falhou.'
     Assert ((Get-Content -LiteralPath (Join-Path $install 'current.previous') -Raw) -eq '1.3.0') 'Backup da selecao nao foi atualizado.'
+    # Opcoes escolhidas no assistente persistem nas atualizacoes (que nao informam opcoes).
+    $four = Make-Package '1.4.1'
+    Assert ((Install-Package $four $install $false '' '' @{ desktop_shortcut = $true }) -eq '1.4.1') 'Instalacao com opcoes falhou.'
+    Assert ((Read-Json (Join-Path $install 'installation.json')).desktop_shortcut -eq $true) 'Opcao de atalho nao gravada.'
+    $five = Make-Package '1.4.2'
+    Assert ((Install-Package $five $install $false '1.4.2') -eq '1.4.2') 'Atualizacao apos opcoes falhou.'
+    Assert ((Read-Json (Join-Path $install 'installation.json')).desktop_shortcut -eq $true) 'Atualizacao perdeu a opcao de atalho.'
+    Assert ((Read-Json (Join-Path $install 'installation.json')).add_to_path -eq $false) 'PATH ativado sem registro.'
+    $legacy = Join-Path $testRoot 'legacy-options'
+    New-Item -ItemType Directory -Path $legacy | Out-Null
+    Write-Utf8 (Join-Path $legacy 'installation.json') '{"app_id":"SESuiteWebViewer","registry":true,"installed":true}'
+    Assert ((Get-InstallOptions $legacy $true $null).add_to_path -eq $true) 'Instalacao antiga perderia o PATH.'
+    $rejected = $false
+    try { Test-InstallRoot (Join-Path $testRoot 'payload-1.2.0') | Out-Null } catch { $rejected = $true }
+    Assert $rejected 'Pasta ocupada aceita como destino.'
+    Assert ((Test-InstallRoot $install) -ieq (Get-LongPath $install)) 'Instalacao existente recusada como destino.'
     $scripts = Join-Path $testRoot 'scripts'
     New-Item -ItemType Directory -Path $scripts | Out-Null
     foreach ($file in @('Install.ps1', 'Uninstall.ps1')) { Copy-Item -LiteralPath "$PSScriptRoot\..\packaging\$file" -Destination $scripts }

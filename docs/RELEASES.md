@@ -21,26 +21,44 @@ contém endereço de organização. O app aceita a raiz ou o link de login, salv
 por **Opções > Configurar endereço do SE Suite**. Uma troca de servidor exige fechar todas
 as janelas e reabrir, preservando o escopo da sessão que já estava em uso.
 
-A instalação usa `%LOCALAPPDATA%\SESuiteWebViewer\App` e cria atalhos no menu Iniciar.
-O comando `sesuite-webviewer` fica disponível em terminais novos; `sesuite-webviewer --update` verifica
-atualizações e `sesuite-webviewer --uninstall` remove o aplicativo preservando dados pessoais.
-Também aparece em Aplicativos instalados do Windows.
+Ao abrir o `SESuite-WebViewer-Setup.exe`, um assistente pergunta a **pasta de instalação**
+(padrão `%LOCALAPPDATA%\Programs\SE Suite WebViewer`; **Procurar...** cria a subpasta
+`SE Suite WebViewer` se a pasta escolhida já tiver arquivos) e oferece atalho na área de
+trabalho, o comando no terminal e a abertura do app ao concluir. A pasta precisa estar
+vazia (ou ser uma instalação existente) e permitir gravação pelo usuário, sem administrador:
+`C:\Program Files` é recusado com uma mensagem explicativa. Ao final, a tela mostra onde
+os arquivos ficaram e tem o botão **Abrir pasta**. Se já houver uma instalação, o assistente
+a reconhece (pela entrada de desinstalação ou pelo local antigo `%LOCALAPPDATA%\SESuiteWebViewer\App`)
+e a atualiza no mesmo lugar. Depois de instalado, **Opções > Abrir pasta do aplicativo** abre a pasta.
+
+O atalho **SE Suite WebViewer** fica direto em "Todos os aplicativos" do menu Iniciar.
+Ele aparece na pesquisa e pode ser fixado no Início ou na barra de tarefas. *Atualizar* e
+*Desinstalar* ficam na subpasta `SE Suite WebViewer`. O atalho e o processo do app usam o
+mesmo AppUserModelID (`SESuiteWebViewer.App`), então a janela aberta se agrupa com o ícone
+fixado, e fixar a janela aberta fixa o launcher estável `bin\sesuite-webviewer.exe`, que
+sobrevive às atualizações. O app também aparece em **Configurações > Aplicativos > Aplicativos instalados**.
+O comando `sesuite-webviewer` no terminal é opcional (desmarcado por padrão no assistente);
+`sesuite-webviewer --update` verifica atualizações e `--uninstall` remove o aplicativo preservando dados pessoais.
 
 Não há solicitação de administrador. Conforme autorizado, as únicas gravações no registro
-são no usuário atual: `HKCU\Environment\Path`, App Paths, entrada de desinstalação e,
+são no usuário atual: `HKCU\Environment\Path` (somente se o comando no terminal for escolhido), App Paths, entrada de desinstalação e,
 quando o usuário prepara a extensão, NativeMessagingHosts. Não se alteram HKLM nem políticas
 de navegador. O PATH permanente e Native Messaging no Windows dependem de registro.
 
 Há um modo alternativo `SESuite-WebViewer-Setup.exe -NoRegistry`: cria os arquivos e atalhos, mas
 não adiciona PATH persistente nem registra o app na lista de desinstalação; a integração
 Native Messaging fica indisponível. A escolha é mantida nas atualizações.
-O argumento `--silent` suprime a mensagem final do instalador para execução automatizada;
-o código de saída é zero no sucesso e diferente de zero em caso de falha.
+Para execução automatizada, `--silent` dispensa o assistente e instala direto:
+`SESuite-WebViewer-Setup.exe --silent -InstallRoot "D:\Apps\SE Suite WebViewer" -DesktopShortcut -Launch`.
+Sem `-InstallRoot`, usa a instalação existente ou o padrão. No modo silencioso, o PATH continua
+ativado por padrão (como até a 1.5.x); `-NoPath` desativa e `-AddToPath` ativa. O código de saída é zero no
+sucesso e diferente de zero em caso de falha. As opções escolhidas ficam em `installation.json`
+e são mantidas pelas atualizações.
 
 ## Arquivos e atualização
 
 ```text
-%LOCALAPPDATA%\SESuiteWebViewer\App\
+<pasta escolhida na instalação>\
   bin\sesuite-webviewer.exe          launcher e comando no PATH
   config.json               configuração do usuário
   config.local.json         preferências locais opcionais
@@ -49,7 +67,7 @@ o código de saída é zero no sucesso e diferente de zero em caso de falha.
   logs\
   current.txt               versão selecionada
   current.previous          versão selecionada antes da última troca
-  installation.json         identidade e opção de registro
+  installation.json         identidade, registro e opções (atalho, PATH)
   versions\1.2.0\           arquivos imutáveis da versão
   versions\1.3.0\           versão seguinte
 ```

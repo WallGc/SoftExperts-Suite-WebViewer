@@ -37,10 +37,15 @@ end
 require_relative "lib/app_paths"
 require_relative "lib/suite_site"
 require_relative "lib/initial_setup"
+require_relative "lib/app_identity"
 
 SRC_DIR  = __dir__
 # Instalado: dados na raiz persistente; portatil: ao lado do exe.
 BASE_DIR = AppPaths.base_dir(SRC_DIR)
+
+# Antes de criar qualquer janela: agrupa as janelas com o atalho do menu Iniciar e com o
+# ícone fixado na barra de tarefas (o mesmo ID é gravado no atalho pelo instalador).
+AppIdentity.apply if !defined?(Ocran) && AppPaths.install_root
 
 # A primeira configuracao acontece antes de carregar o navegador e seus servicos.
 unless defined?(Ocran)

@@ -1,6 +1,10 @@
 ﻿$ErrorActionPreference = 'Stop'
 $script:AppId = 'SESuiteWebViewer'
 $script:AppName = 'SE Suite WebViewer'
+$script:AppUserModelId = 'SESuiteWebViewer.App'
+$script:DefaultInstallRoot = Join-Path $env:LOCALAPPDATA 'Programs\SE Suite WebViewer'
+# Local fixo usado ate a 1.5.x; instalacoes existentes continuam nele.
+$script:LegacyInstallRoot = Join-Path $env:LOCALAPPDATA 'SESuiteWebViewer\App'
 $script:Utf8 = New-Object System.Text.UTF8Encoding($false)
 
 function Write-Utf8([string]$Path, [string]$Text) {
@@ -69,50 +73,199 @@ function Set-UserPath([string]$Bin, [bool]$Remove = $false) {
     [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User')
 }
 
-function Register-UserApp([string]$Root, [string]$Version) {
+# Pasta sugerida: a instalacao existente (registrada ou no local antigo) ou o padrao por usuario.
+function Get-ExistingInstallRoot {
+    $candidates = @()
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SESuiteWebViewer'
+    if (Test-Path $key) { $candidates += (Get-ItemProperty $key).InstallLocation }
+    $candidates += $script:LegacyInstallRoot
+    foreach ($candidate in $candidates) {
+        if (-not $candidate) { continue }
+        try { [void](Get-Installation $candidate); return [IO.Path]::GetFullPath($candidate) } catch { }
+    }
+    return $null
+}
+
+function Get-DefaultInstallRoot {
+    $existing = Get-ExistingInstallRoot
+    if ($existing) { return $existing }
+    return $script:DefaultInstallRoot
+}
+
+# Confirma que a pasta pode receber a instalacao sem administrador.
+function Test-InstallRoot([string]$Root) {
+    if (-not $Root -or -not [IO.Path]::IsPathRooted($Root) -or $Root.StartsWith('\\')) { throw 'Informe o caminho completo de uma pasta local, por exemplo C:\Apps\SE Suite WebViewer.' }
+    $Root = [IO.Path]::GetFullPath($Root)
+    if ($Root.TrimEnd('\').Length -le 3) { throw 'Escolha uma subpasta, nao a raiz da unidade.' }
+    if (Test-Path -LiteralPath $Root -PathType Leaf) { throw 'O caminho escolhido e um arquivo.' }
+    if ((Test-Path -LiteralPath (Join-Path $Root 'installation.json'))) { [void](Get-Installation $Root); return (Get-LongPath $Root) }
+    if ((Test-Path -LiteralPath $Root) -and (Get-ChildItem -LiteralPath $Root -Force)) {
+        throw "A pasta nao esta vazia:`n$Root`n`nEscolha uma pasta vazia ou uma pasta nova."
+    }
+    $created = -not (Test-Path -LiteralPath $Root)
+    try {
+        New-Item -ItemType Directory -Path $Root -Force | Out-Null
+        $probe = Join-Path $Root ('.write-test-' + [guid]::NewGuid().ToString('N'))
+        [IO.File]::WriteAllText($probe, 'ok')
+        Remove-Item -LiteralPath $probe -Force
+    } catch {
+        if ($created -and (Test-Path -LiteralPath $Root)) { Remove-Item -LiteralPath $Root -Force -ErrorAction SilentlyContinue }
+        throw "Sem permissao para gravar em:`n$Root`n`nA instalacao nao usa administrador. Escolha uma pasta do seu usuario (por exemplo dentro de $env:LOCALAPPDATA) ou outra pasta onde voce possa gravar."
+    }
+    $Root = Get-LongPath $Root
+    if ($created) { Remove-Item -LiteralPath $Root -Force }
+    return $Root
+}
+
+function Register-UserApp([string]$Root, [string]$Version, [bool]$AddToPath = $true) {
     $exe = Join-Path $Root 'bin\sesuite-webviewer.exe'
-    Set-UserPath (Join-Path $Root 'bin')
-    $appKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\sesuite-webviewer.exe'
-    New-Item -Path $appKey -Force | Out-Null
-    Set-Item -Path $appKey -Value $exe
+    Set-UserPath (Join-Path $Root 'bin') (-not $AddToPath)
+    # App Paths: o Windows encontra o executavel por nome (Executar, Win+R, pesquisa).
+    foreach ($name in @('sesuite-webviewer.exe', 'SESuiteWebViewer.exe')) {
+        $appKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\' + $name
+        New-Item -Path $appKey -Force | Out-Null
+        Set-Item -Path $appKey -Value $exe
+        New-ItemProperty -Path $appKey -Name Path -Value (Join-Path $Root 'bin') -PropertyType String -Force | Out-Null
+    }
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SESuiteWebViewer'
     New-Item -Path $key -Force | Out-Null
     $values = @{ DisplayName = $script:AppName; DisplayVersion = $Version; Publisher = 'SE Suite WebViewer';
-        InstallLocation = $Root; DisplayIcon = $exe; UninstallString = ('"{0}" --uninstall' -f $exe) }
+        InstallLocation = $Root; DisplayIcon = $exe; UninstallString = ('"{0}" --uninstall' -f $exe);
+        InstallDate = (Get-Date).ToString('yyyyMMdd') }
     foreach ($name in $values.Keys) { New-ItemProperty -Path $key -Name $name -Value $values[$name] -PropertyType String -Force | Out-Null }
     New-ItemProperty -Path $key -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $key -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null
+    try {
+        $kb = [int]((Get-ChildItem -LiteralPath (Join-Path $Root 'versions') -Recurse -File | Measure-Object Length -Sum).Sum / 1KB)
+        New-ItemProperty -Path $key -Name EstimatedSize -Value $kb -PropertyType DWord -Force | Out-Null
+    } catch { }
 }
 
-function New-AppShortcuts([string]$Root) {
-    $programs = [Environment]::GetFolderPath('Programs')
-    $folder = Join-Path $programs $script:AppName
-    New-Item -ItemType Directory -Path $folder -Force | Out-Null
-    $shell = New-Object -ComObject WScript.Shell
-    foreach ($entry in @(@('SE Suite WebViewer', ''), @('Atualizar SE Suite WebViewer', '--update'), @('Desinstalar SE Suite WebViewer', '--uninstall'))) {
-        $shortcut = $shell.CreateShortcut((Join-Path $folder ($entry[0] + '.lnk')))
-        $shortcut.TargetPath = Join-Path $Root 'bin\sesuite-webviewer.exe'
-        $shortcut.Arguments = $entry[1]
-        $shortcut.WorkingDirectory = $Root
-        $shortcut.IconLocation = Join-Path $Root 'bin\sesuite-webviewer.exe'
-        $shortcut.Save()
+# Grava System.AppUserModel.ID no atalho. Com o mesmo ID adotado pelo processo do app,
+# o Windows agrupa a janela com o atalho: fixar na barra de tarefas/menu Iniciar usa o
+# launcher estavel (bin\sesuite-webviewer.exe), e nao o executavel interno da versao.
+function Set-ShortcutAppId([string]$Shortcut, [string]$AppId) {
+    if (-not ('SESuiteSetup.ShortcutId' -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+namespace SESuiteSetup {
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class CShellLink { }
+    [ComImport, Guid("0000010b-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPersistFile {
+        void GetClassID(out Guid id);
+        [PreserveSig] int IsDirty();
+        void Load([MarshalAs(UnmanagedType.LPWStr)] string file, uint mode);
+        void Save([MarshalAs(UnmanagedType.LPWStr)] string file, [MarshalAs(UnmanagedType.Bool)] bool remember);
+        void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string file);
+        void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string file);
     }
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] struct PropertyKey { public Guid fmtid; public uint pid; }
+    [StructLayout(LayoutKind.Explicit)] struct PropVariant {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr value;
+        [FieldOffset(16)] public IntPtr reserved;
+    }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore {
+        void GetCount(out uint count);
+        void GetAt(uint index, out PropertyKey key);
+        void GetValue(ref PropertyKey key, out PropVariant value);
+        void SetValue(ref PropertyKey key, ref PropVariant value);
+        void Commit();
+    }
+    public static class ShortcutId {
+        public static void Set(string path, string appId) {
+            object link = new CShellLink();
+            try {
+                ((IPersistFile)link).Load(path, 2);
+                var key = new PropertyKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+                var value = new PropVariant { vt = 31, value = Marshal.StringToCoTaskMemUni(appId) };
+                try {
+                    var store = (IPropertyStore)link;
+                    store.SetValue(ref key, ref value);
+                    store.Commit();
+                } finally { Marshal.FreeCoTaskMem(value.value); }
+                ((IPersistFile)link).Save(path, true);
+            } finally { Marshal.ReleaseComObject(link); }
+        }
+    }
+}
+"@
+    }
+    [SESuiteSetup.ShortcutId]::Set($Shortcut, $AppId)
+}
+
+function New-LauncherShortcut([string]$Path, [string]$Root, [string]$Arguments, [string]$Description, [bool]$WithAppId) {
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($Path)
+    $shortcut.TargetPath = Join-Path $Root 'bin\sesuite-webviewer.exe'
+    $shortcut.Arguments = $Arguments
+    $shortcut.WorkingDirectory = $Root
+    $shortcut.IconLocation = (Join-Path $Root 'bin\sesuite-webviewer.exe') + ',0'
+    $shortcut.Description = $Description
+    $shortcut.Save()
+    if ($WithAppId) {
+        # Sem o ID o atalho continua funcionando; apenas o agrupamento na barra de tarefas se perde.
+        try { Set-ShortcutAppId $Path $script:AppUserModelId } catch { Write-Warning "AppUserModelID nao gravado: $($_.Exception.Message)" }
+    }
+}
+
+function Get-ShortcutPaths {
+    $programs = [Environment]::GetFolderPath('Programs')
+    $tools = Join-Path $programs $script:AppName
+    @{
+        Main = Join-Path $programs ($script:AppName + '.lnk')
+        Tools = $tools
+        Update = Join-Path $tools ('Atualizar ' + $script:AppName + '.lnk')
+        Uninstall = Join-Path $tools ('Desinstalar ' + $script:AppName + '.lnk')
+        Legacy = Join-Path $tools ($script:AppName + '.lnk')
+        Desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) ($script:AppName + '.lnk')
+    }
+}
+
+# Expande nomes curtos 8.3 (ex.: WALERS~1.COR); atalhos guardam o caminho longo.
+function Get-LongPath([string]$Path) {
+    try {
+        $full = [IO.Path]::GetFullPath($Path)
+        if (Test-Path -LiteralPath $full -PathType Container) {
+            $long = (New-Object -ComObject Shell.Application).NameSpace($full).Self.Path
+            if ($long -and [IO.Path]::IsPathRooted($long)) { return $long }
+        }
+        return $full
+    } catch { return $Path }
+}
+
+function Test-OwnShortcut([string]$Path, [string]$Root) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $target = (New-Object -ComObject WScript.Shell).CreateShortcut($Path).TargetPath
+    $target -ieq (Join-Path $Root 'bin\sesuite-webviewer.exe') -or $target -ieq (Join-Path (Get-LongPath $Root) 'bin\sesuite-webviewer.exe')
+}
+
+# Atalho principal direto em "Todos os aplicativos" do menu Iniciar: aparece na pesquisa
+# e pode ser fixado no Iniciar ou na barra de tarefas. Ferramentas ficam numa subpasta.
+function New-AppShortcuts([string]$Root, [bool]$Desktop = $false) {
+    $paths = Get-ShortcutPaths
+    New-Item -ItemType Directory -Path $paths.Tools -Force | Out-Null
+    if (Test-OwnShortcut $paths.Legacy $Root) { Remove-Item -LiteralPath $paths.Legacy -Force }
+    New-LauncherShortcut $paths.Main $Root '' 'Acessar o SE Suite em uma janela propria' $true
+    New-LauncherShortcut $paths.Update $Root '--update' 'Verificar atualizacoes do SE Suite WebViewer' $false
+    New-LauncherShortcut $paths.Uninstall $Root '--uninstall' 'Remover o SE Suite WebViewer' $false
+    if ($Desktop) { New-LauncherShortcut $paths.Desktop $Root '' 'Acessar o SE Suite em uma janela propria' $true }
+    elseif (Test-OwnShortcut $paths.Desktop $Root) { Remove-Item -LiteralPath $paths.Desktop -Force }
 }
 
 function Remove-AppShortcuts([string]$Root) {
-    $folder = Join-Path ([Environment]::GetFolderPath('Programs')) $script:AppName
-    if (-not (Test-Path -LiteralPath $folder)) { return }
-    $shell = New-Object -ComObject WScript.Shell
-    foreach ($name in @('SE Suite WebViewer', 'Atualizar SE Suite WebViewer', 'Desinstalar SE Suite WebViewer')) {
-        $path = Join-Path $folder ($name + '.lnk')
-        if ((Test-Path -LiteralPath $path) -and $shell.CreateShortcut($path).TargetPath -eq (Join-Path $Root 'bin\sesuite-webviewer.exe')) {
-            Remove-Item -LiteralPath $path -Force
-        }
+    $paths = Get-ShortcutPaths
+    foreach ($path in @($paths.Main, $paths.Update, $paths.Uninstall, $paths.Legacy, $paths.Desktop)) {
+        if (Test-OwnShortcut $path $Root) { Remove-Item -LiteralPath $path -Force }
     }
-    if (-not (Get-ChildItem -LiteralPath $folder -Force)) { Remove-Item -LiteralPath $folder }
+    if ((Test-Path -LiteralPath $paths.Tools) -and -not (Get-ChildItem -LiteralPath $paths.Tools -Force)) { Remove-Item -LiteralPath $paths.Tools }
 }
 
-function Install-Package([string]$Package, [string]$Root, [bool]$Registry, [string]$ExpectedVersion = '', [string]$ExpectedRepository = '') {
+# $Options: desktop_shortcut / add_to_path. Ausente (atualizacao), mantem o que a instalacao gravou.
+function Install-Package([string]$Package, [string]$Root, [bool]$Registry, [string]$ExpectedVersion = '', [string]$ExpectedRepository = '', [hashtable]$Options = $null) {
+    $Options = Get-InstallOptions $Root $Registry $Options
     $stage = Join-Path $Root ('staging-' + [guid]::NewGuid().ToString('N'))
     try {
         Expand-CheckedPackage $Package $stage
@@ -146,9 +299,10 @@ function Install-Package([string]$Package, [string]$Root, [bool]$Registry, [stri
             Copy-Item -LiteralPath (Join-Path $versionFolder 'config.json') -Destination (Join-Path $Root 'config.json')
         }
         Copy-Item -LiteralPath (Join-Path $versionFolder 'bin\sesuite-webviewer.exe') -Destination (Join-Path $Root 'bin\sesuite-webviewer.exe') -Force
-        if ($Registry) { Register-UserApp $Root $metadata.version }
-        New-AppShortcuts $Root
-        Write-Utf8 (Join-Path $Root 'installation.json') (@{ app_id = $script:AppId; registry = $Registry; repository = $metadata.repository; installed = $true } | ConvertTo-Json)
+        if ($Registry) { Register-UserApp $Root $metadata.version ([bool]$Options.add_to_path) }
+        New-AppShortcuts $Root ([bool]$Options.desktop_shortcut)
+        Write-Utf8 (Join-Path $Root 'installation.json') (@{ app_id = $script:AppId; registry = $Registry; repository = $metadata.repository; installed = $true;
+            desktop_shortcut = [bool]$Options.desktop_shortcut; add_to_path = ($Registry -and [bool]$Options.add_to_path) } | ConvertTo-Json)
         # Troca atomica: as janelas abertas continuam na versao anterior.
         $current = Join-Path $Root 'current.txt'
         $next = Join-Path $Root 'current.next'
@@ -157,6 +311,19 @@ function Install-Package([string]$Package, [string]$Root, [bool]$Registry, [stri
         else { [IO.File]::Move($next, $current) }
         return $metadata.version
     } finally { Remove-OwnedDirectory $Root $stage }
+}
+
+function Get-InstallOptions([string]$Root, [bool]$Registry, [hashtable]$Options) {
+    $result = @{ desktop_shortcut = $false; add_to_path = $Registry }
+    $marker = Join-Path $Root 'installation.json'
+    if (Test-Path -LiteralPath $marker) {
+        $saved = Read-Json $marker
+        if ($null -ne $saved.desktop_shortcut) { $result.desktop_shortcut = [bool]$saved.desktop_shortcut }
+        # Instalacoes ate a 1.5.x sempre adicionavam o PATH junto com o registro.
+        if ($null -ne $saved.add_to_path) { $result.add_to_path = [bool]$saved.add_to_path }
+    }
+    if ($Options) { foreach ($name in @($Options.Keys)) { $result[$name] = [bool]$Options[$name] } }
+    $result
 }
 
 function Show-AppMessage([string]$Message, [bool]$IsError = $false) {

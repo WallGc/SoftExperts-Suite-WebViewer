@@ -519,6 +519,7 @@ class MainWindow
       ["Extensão do navegador", :extensions],
       ["Configurar endereço do SE Suite", :suite_setup],
       ["Verificar atualizações do aplicativo", :app_update],
+      ["Abrir pasta do aplicativo", :open_app_folder],
       ["Sair", :quit]
     ]],
     ["Documento", [
@@ -752,6 +753,10 @@ class MainWindow
       unless AppUpdate.start(interactive: true)
         Win32.message_box("Atualizações estão disponíveis na versão instalada do aplicativo.")
       end
+    when :open_app_folder
+      # Instalado: raiz com versões, configurações, sessão e logs; portátil: pasta do exe.
+      folder = defined?(BASE_DIR) ? BASE_DIR : Dir.pwd
+      Process.detach(Process.spawn(File.join(ENV.fetch("WINDIR"), "explorer.exe"), folder.tr("/", "\\")))
     when :suite_setup
       existing = @tabs.find { |tab| tab.left && tab.left.source == SuiteSite::SETUP_URL }
       tab = existing || new_tab(SuiteSite::SETUP_URL, "Configurar SE Suite")

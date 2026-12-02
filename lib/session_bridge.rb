@@ -11,7 +11,7 @@ require_relative "suite_site"
 module SessionBridge
   EXTENSION_ID = "gapfabopabcfcmchliddpebbgfopfdoc"
   FIREFOX_ID = "sessao-softexpert@sesuite-webviewer.local"
-  EXTENSION_VERSION = "1.5.1"
+  EXTENSION_VERSION = "1.5.2"
   NATIVE_NAME = "com.sesuite.webviewer.session"
   MAX_MESSAGE = 512 * 1024
 

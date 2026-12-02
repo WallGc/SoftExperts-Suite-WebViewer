@@ -22,7 +22,7 @@ try {
     Remove-OwnedDirectory $InstallRoot (Join-Path $InstallRoot 'bin')
     if ($installation.registry) {
         Set-UserPath (Join-Path $InstallRoot 'bin') $true
-        foreach ($subkey in @('App Paths\sesuite-webviewer.exe', 'Uninstall\SESuiteWebViewer')) {
+        foreach ($subkey in @('App Paths\sesuite-webviewer.exe', 'App Paths\SESuiteWebViewer.exe', 'Uninstall\SESuiteWebViewer')) {
             $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\' + $subkey
             if (Test-Path $key) {
                 $owner = if ($subkey.StartsWith('App Paths')) { (Get-Item $key).GetValue('') } else { (Get-ItemProperty $key).InstallLocation }
