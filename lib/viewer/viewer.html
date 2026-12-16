@@ -46,6 +46,11 @@
   .primary { background: var(--accent); color: #fff; height: 32px; padding: 0 14px; }
   .primary:hover { background: #1a86d9; }
 
+  #file-bar { position:absolute; top:40px; left:0; right:0; height:34px; display:flex; align-items:center;
+    gap:8px; padding:3px 10px; background:var(--bar); border-bottom:1px solid var(--bar-border); }
+  #files { flex:1; min-width:0; color:var(--text); background:var(--bar); border:1px solid var(--bar-border); padding:3px; }
+  body.has-files #main { top:74px; }
+
   /* Word */
   #doc-wrap { box-sizing: content-box; width: max-content; margin: 16px auto; padding: 16px;
     background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0,0,0,.25); }
@@ -85,7 +90,7 @@
 </head>
 <body>
   <div id="bar">
-    <span id="title">Carregando documento...</span>
+    <span id="title">Aguarde.....</span>
     <span class="badge">Somente leitura</span>
     <span class="badge" id="kind" hidden></span>
     <button id="zoom-out" title="Diminuir (Ctrl + -)">−</button>
@@ -102,9 +107,11 @@
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5v9m-3-3 3 3 3-3M2.5 11v2.5h11V11"/></svg>
       <span>Baixar</span>
     </button>
+    <button id="export" title="Exportar Word para PDF" disabled hidden>Exportar</button>
     </div>
   </div>
-  <div id="main"><div id="status"><div class="spinner"></div><div class="big">Carregando documento...</div></div></div>
+  <div id="file-bar" hidden><label for="files">Arquivos</label><select id="files" aria-label="Arquivo do pacote"></select><span id="file-count" class="badge"></span></div>
+  <div id="main"><div id="status"><div class="spinner"></div><div class="big">Aguarde.....</div></div></div>
   <div id="sheets" hidden></div>
   <div id="download-status" role="status" aria-live="polite" hidden></div>
   <div class="no-print-msg">A impressão deste documento não é permitida.</div>

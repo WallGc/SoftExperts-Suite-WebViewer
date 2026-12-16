@@ -168,6 +168,13 @@ begin
     end
     # Libera "Abrir no navegador" quando a extensão estiver configurada em algum navegador.
     app.start_extension_monitor
+    AppUpdate.monitor do
+      UI.post do
+        app.broadcast
+        view = app.settings_window&.view
+        view.post_json(type: "update_status", update: AppUpdate.state) if view && !view.closed?
+      end
+    end
     Thread.new do
       sleep CDP_WAIT
       UI.post do

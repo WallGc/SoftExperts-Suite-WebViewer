@@ -79,7 +79,9 @@ do app. Para migrar de uma cópia portátil, feche o app e copie seu `config.jso
 antes de abrir o instalado. Os arquivos locais são opcionais quando ainda não existirem.
 
 Ao iniciar, o app consulta `/repos/WallGc/SoftExperts-Suite-WebViewer/releases/latest`
-em segundo plano. Ao encontrar versão maior, baixa o ZIP e seu SHA-256, valida a integridade,
+em segundo plano. Ao encontrar versão maior, mostra **Atualizar aplicativo** na barra superior,
+antes de Normal/Fast. A verificação não baixa nem instala o pacote. O usuário clica no botão
+e confirma **Sim** para baixar o ZIP e seu SHA-256; só então o atualizador valida a integridade,
 o repositório, a versão e os caminhos do pacote. A seleção da versão muda somente depois
 da preparação. Janelas abertas continuam no executável anterior. Feche todas e reabra
 para usar a versão nova. Falhas de download ou validação preservam a versão selecionada.
@@ -89,7 +91,7 @@ O resultado fica em `update-status.json`; a verificação manual mostra uma mens
 `"Check Updates": false` no config instalado desativa a consulta automática.
 Versões anteriores são conservadas para não remover executáveis em uso. Para voltar
 manualmente, feche o app e coloque em `current.txt` a versão desejada que ainda exista
-em `versions`. Desative temporariamente a atualização automática para permanecer nela.
+em `versions`. A versão seguinte só será instalada depois de uma nova confirmação.
 
 O SHA-256 detecta corrupção e inconsistência dos arquivos; ele não é uma assinatura
 de código independente do GitHub. O instalador gerado ainda não tem certificado Authenticode.
@@ -182,8 +184,9 @@ git push origin v1.6.0
 O envio de código para `main` não dispara a distribuição. A tag dispara o workflow;
 o clique em **Publish release**, com a versão estável definida como mais recente,
 torna os anexos visíveis para o atualizador. O usuário instalado consulta essa release
-ao abrir o app ou usar **Configurações > Aplicativo > Verificar atualizações agora**. Ele baixa o
-pacote completo, valida o SHA-256 e prepara a nova versão. Fechar todas as janelas e
+ao abrir o app ou usar **Configurações > Aplicativo > Verificar atualizações agora**. O botão
+**Atualizar aplicativo** informa a disponibilidade. Somente após o usuário clicar e confirmar,
+o app baixa o pacote completo, valida o SHA-256 e prepara a nova versão. Fechar todas as janelas e
 reabrir ativa a atualização e atualiza os arquivos das extensões já preparadas.
 O usuário final não precisa ter Git, Ruby ou este repositório no computador.
 

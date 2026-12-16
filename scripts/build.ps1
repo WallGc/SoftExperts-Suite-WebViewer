@@ -37,7 +37,7 @@ $exe = $OutputPath
 
 $files = @("app.rb") +
     (Get-ChildItem lib -File -Recurse | ForEach-Object { $_.FullName.Substring($ProjectRoot.Length + 1) }) +
-    @("vendor\WebView2Loader.dll", "icon.ico", "config.json", "release.json")
+    @("vendor\WebView2Loader.dll", "icon.ico", "config.json", "release.json", "packaging\Update.ps1", "packaging\Common.ps1")
 $files += Get-ChildItem edge-extension, firefox-extension -File | ForEach-Object { $_.FullName.Substring($ProjectRoot.Length + 1) }
 if (Test-Path -LiteralPath 'vendor\SESuiteSessionHost.exe') { $files += 'vendor\SESuiteSessionHost.exe' }
 

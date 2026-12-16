@@ -13,6 +13,23 @@ require File.join(ROOT, "lib/browser")
 require File.join(ROOT, "lib/cdp_logger")
 require File.join(ROOT, "lib/session_bridge")
 
+# --background mantém todas as janelas deste processo ocultas e cancela menus nativos.
+if ARGV.include?("--background")
+  native_call = Win32.method(:call)
+  Win32.define_singleton_method(:call) do |name, *args|
+    if %i[ShowWindow SetForegroundWindow].include?(name)
+      0
+    else
+      native_call.call(name, *args)
+    end
+  end
+  Win32.define_singleton_method(:popup_menu) { |*| 0 }
+end
+# Estes cenários validam também o leitor HTML de reserva em computadores sem Word.
+# A conversão nativa DOC/DOCX é exercitada separadamente em office-convert-test.rb.
+native_target = OfficeConvert.method(:target_ext)
+OfficeConvert.define_singleton_method(:target_ext) { |ext| ext == ".docx" ? nil : native_target.call(ext) }
+
 # ------------------------------------------------------------ servidor HTTP de teste
 PAGES = {
   "/home" => "<title>Home</title><h1>home</h1><iframe src='/frame'></iframe>",
@@ -72,18 +89,26 @@ XLSX = mini_zip(
                             "<si><t>Nome</t></si><si><t>Valor</t></si><si><t>Parafuso</t></si></sst>",
   "xl/styles.xml" => '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' \
                      '<numFmts count="1"><numFmt numFmtId="164" formatCode="00000000"/></numFmts>' \
-                     '<cellXfs count="6"><xf numFmtId="0"/><xf numFmtId="3"/><xf numFmtId="2"/>' \
-                     '<xf numFmtId="164"/><xf numFmtId="10"/><xf numFmtId="14"/></cellXfs></styleSheet>',
-  "xl/worksheets/sheet1.xml" => '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' \
+                     '<fonts count="1"><font><name val="Arial"/><b/><sz val="14"/><color rgb="FF003399"/></font></fonts>' \
+                     '<fills count="1"><fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill></fills>' \
+                     '<cellXfs count="7"><xf numFmtId="0"/><xf numFmtId="3"/><xf numFmtId="2"/>' \
+                     '<xf numFmtId="164"/><xf numFmtId="10"/><xf numFmtId="14"/>' \
+                     '<xf numFmtId="0"><alignment horizontal="center" vertical="center" wrapText="1"/></xf></cellXfs></styleSheet>',
+  "xl/worksheets/sheet1.xml" => '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="25"/></cols><sheetData>' \
                                 '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>' \
                                 '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>1234.5</v></c></row>' \
                                 '<row r="3"><c r="A3"><v>13000222</v></c><c r="B3" s="1"><v>13000222</v></c>' \
                                 '<c r="C3" s="2"><v>1234.5</v></c><c r="D3" s="3"><v>222</v></c>' \
                                 '<c r="E3" s="4"><v>0.125</v></c><c r="F3" s="5"><v>45658</v></c>' \
-                                '<c r="G3" t="inlineStr"><is><t>0013000222</t></is></c></row></sheetData></worksheet>',
+                                '<c r="G3" t="inlineStr"><is><t>0013000222</t></is></c></row>' \
+                                '<row r="4" ht="36"><c r="A4" s="6" t="inlineStr"><is><t>TEXTO MESCLADO</t></is></c></row>' \
+                                '<row r="6" hidden="1"><c r="A6" t="inlineStr"><is><t>OCULTO</t></is></c></row>' \
+                                '</sheetData><mergeCells><mergeCell ref="A4:B5"/></mergeCells></worksheet>',
   "xl/worksheets/sheet2.xml" => '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' \
                                 '<row r="1"><c r="A1" t="inlineStr"><is><t>Total geral</t></is></c></row></sheetData></worksheet>'
 )
+
+PACKAGE = mini_zip({ "primeiro.txt" => "Primeiro arquivo", "primeiro.ini" => "auxiliar", "planilha.xlsx" => XLSX, "geral.INI" => "auxiliar" })
 
 def jnlp_for(arquivo)
   args = ["-arquivo=#{arquivo}", "-notifyURL=#{BASE}/notify", "-auditURL=#{BASE}/audit", "-checkin=#{BASE}/checkin?cdfile=1",
@@ -111,6 +136,9 @@ Thread.new do
       HITS << full
       path = full.split("?").first
       reader_files = {
+        "/package.zip" => ["application/zip", PACKAGE, "documentos.zip"],
+        "/temp/package.zip" => ["application/zip", PACKAGE],
+        "/doc/leitor-pacote.jnlp" => ["application/x-java-jnlp-file", jnlp_for("#{BASE}/temp/package.zip")],
         "/launcher-doc.exe" => ["application/octet-stream", "MZ-lancador-doc",
                                 "URIRegister-#{["#{BASE}/doc/leitor-doc"].pack('m0').tr('+/', '-_')}$.exe"],
         "/launcher-xlsx.exe" => ["application/octet-stream", "MZ-lancador-xlsx",
@@ -131,8 +159,11 @@ Thread.new do
       if (rf = reader_files[path])
         ctype, body, fname = rf
         disp = fname ? "Content-Disposition: attachment; filename=\"#{fname}\"\r\n" : ""
-        s.write("HTTP/1.1 200 OK\r\nContent-Type: #{ctype}\r\n#{disp}Content-Length: #{body.bytesize}\r\n" \
-                "Connection: close\r\n\r\n".b + body.b)
+        header = "HTTP/1.1 200 OK\r\nContent-Type: #{ctype}\r\n#{disp}Content-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n"
+        s.write(header.b)
+        s.flush
+        sleep 1.2 if ["/package.zip", "/temp/package.zip"].include?(path)
+        s.write(body.b)
         next s.close
       end
       if path == "/launcher.exe"
@@ -159,6 +190,8 @@ end
 
 # ------------------------------------------------------------ app em modo teste
 tmp = Dir.mktmpdir("sesuite-selftest-")
+DocReader.send(:remove_const, :ROOT)
+DocReader.const_set(:ROOT, File.join(tmp, "leitor"))
 SuiteSite.load(tmp)
 Settings.load([])
 Settings.config["Capture Paths"] = ["/capture/"]
@@ -177,6 +210,8 @@ app = BrowserApp.new(log: log, chrome_html: File.read(File.join(ROOT, "lib/chrom
                      wait_ready: true)
 externals = []
 app.define_singleton_method(:open_external) { |url| externals << url } # não abre nada de verdade
+word_launched = []
+app.define_singleton_method(:launch_word) { |path| word_launched << path; 33 } # não abre Word de verdade
 launched = []
 app.define_singleton_method(:launch_file) { |path, **| launched << path; nil } # não executa nada de verdade
 DocReader.setup(File.join(ROOT, "lib", "viewer"))
@@ -216,7 +251,7 @@ runner = Thread.new do
     check.("janela + ambiente WebView2 criados", !win.nil?)
     raise "sem janela" unless win
 
-    setup_tab = wait_until(15) { t = win.tabs.first; t if t&.left && t.left.source == SuiteSite::SETUP_URL }
+    setup_tab = wait_until(15) { t = win.tabs.first; t if t&.left && !t.left.data[:loading] && t.left.source == SuiteSite::SETUP_URL }
     check.("primeira abertura pede endereco do SE Suite", !setup_tab.nil? && !SuiteSite.configured?)
     raise "sem configuracao inicial" unless setup_tab
     on_ui { setup_tab.left.execute_script("document.getElementById('url').value = 'javascript:alert(1)'; document.getElementById('setup').requestSubmit()") }
@@ -245,21 +280,15 @@ runner = Thread.new do
       JS
     end
     info = JSON.parse(probe.pop(timeout: 5) || "{}")
-    check.("botão fixo Configurações antes dos menus Opções/Documento/Workflow", info["menus"] == %w[Configurações Opções Documento Workflow], info["menus"].inspect)
+    check.("botão fixo Configurações antes dos menus Opções/Atalhos", info["menus"] == %w[Configurações Opções Atalhos], info["menus"].inspect)
     dark = Win32.system_dark?
     check.("barra de abas segue o tema do Windows (#{dark ? 'escuro' : 'claro'})",
            info["dark"] == dark && info["bar"] == (dark ? "#2b2d30" : "#f3f3f3"), info.inspect)
-    urls = MainWindow::MENU.flat_map { |_, items| items.compact.map { |i| Array(i[1])[1] } }.compact
-    labels = MainWindow::MENU.to_h { |name, items| [name, items.compact.map { |i| i[0].split(" [").first.split("\t").first }.uniq] }
-    check.("menu Documento = DC010, DC005, DC006 (Mais acessados do sistema)",
-           labels["Documento"] == ["Documento (DC010)", "Matriz documento X posto de cópias (DC005)", "Matriz documento X usuário (DC006)"],
-           labels["Documento"].inspect)
-    check.("menu Workflow = WF008, WF003, WF022 (Mais acessados do sistema)",
-           labels["Workflow"] == ["Tarefas (WF008)", "Inicialização (WF003)", "Workflow (WF022)"], labels["Workflow"].inspect)
-    check.("links dos menus conferidos nos logs/menu do sistema",
-           urls.include?(URL_DC010) && SuiteSite.resolve(URL_DC010) == "#{BASE}/softexpert/workspace?page=1100350,87" &&
-           urls.include?(URL_DC005) && urls.include?(URL_DC006) && urls.include?(URL_WF008) && urls.include?(URL_WF022) &&
-           urls.none? { |u| u.end_with?(",106") }, urls.inspect)
+    menus = on_ui { win.menu_items }
+    urls = menus.flat_map { |_, items| items.compact.map { |item| Array(item[1])[1] } }.compact
+    check.("Atalhos substitui Documento e Workflow", menus.map(&:first) == ["Opções", "Atalhos"])
+    check.("sete atalhos conferidos nos logs", Settings.shortcuts.map { |link| link["label"][/\(([A-Z]+\d+)\)/, 1] } == %w[DC010 WF003 WF022 PL001 TR009 TR007 TR012])
+    check.("atalhos: Ctrl+n substitui e Ctrl+Alt+n abre nova aba", on_ui { win.menu_items.last.last.first(2).map(&:last) } == [[:navigate_current, Settings.shortcuts[0]["url"]], [:new_tab, Settings.shortcuts[0]["url"]]])
     # ---- duas linhas: menus+atalhos (y 0..32) e abas (y 32..70); conteúdo começa abaixo
     on_ui do
       chrome.execute_script(<<~JS) { |v| probe << v }
@@ -269,7 +298,7 @@ runner = Thread.new do
                          menusInTop: !!document.querySelector('#top-bar .menu-btn'),
                          tabsInTabsBar: !!document.querySelector('#tabs-bar .tab-item'),
                          icons: [...document.querySelectorAll('#top-bar svg')].map(s => s.parentElement.textContent),
-                         centers: [...document.querySelectorAll('#top-bar button')].map(b => { const r = b.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }),
+                         centers: [...document.querySelectorAll('#top-bar button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }),
                          rightGap: innerWidth - document.querySelector('#shortcuts').getBoundingClientRect().right,
                          shortcuts: [...document.querySelectorAll('#shortcuts .sc-btn')].map(b => b.textContent) })
       JS
@@ -389,6 +418,33 @@ runner = Thread.new do
       on_ui { view.execute_script(js) { |v| q << v } }
       q.pop(timeout: 5)
     end
+    update_state = AppUpdate.method(:state)
+    update_start = AppUpdate.method(:start)
+    update_requests = Queue.new
+    begin
+      AppUpdate.define_singleton_method(:state) { { status: "available", version: "9.9.9", busy: false } }
+      AppUpdate.define_singleton_method(:start) { |**options| update_requests << options; true }
+      on_ui { win.sync_chrome }
+      update_button = eval_in.(chrome, <<~JS)
+        (() => {
+          const button = document.getElementById('btn-app-update'), mode = document.getElementById('mode-btn');
+          return !button.classList.contains('hidden') && !button.disabled && button.textContent === 'Atualizar aplicativo' &&
+            button.getBoundingClientRect().right <= mode.getBoundingClientRect().left &&
+            mode.getBoundingClientRect().left - button.getBoundingClientRect().right <= 20;
+        })()
+      JS
+      check.("atualização disponível: botão aparece antes de Fast no local marcado", update_button)
+      eval_in.(chrome, "document.getElementById('btn-app-update').click()")
+      requested = update_requests.pop(timeout: 5)
+      check.("botão de atualização solicita instalação com confirmação", requested == { interactive: true, install: true })
+      AppUpdate.define_singleton_method(:state) { { status: "ready", version: "9.9.9", busy: false } }
+      on_ui { win.sync_chrome }
+      check.("atualização concluída: comunica que é preciso reabrir o app", eval_in.(chrome, "document.getElementById('btn-app-update').disabled && document.getElementById('btn-app-update').textContent === 'Atualização pronta' && document.getElementById('btn-app-update').title.includes('abra novamente')"))
+    ensure
+      AppUpdate.define_singleton_method(:state, update_state)
+      AppUpdate.define_singleton_method(:start, update_start)
+      on_ui { win.sync_chrome }
+    end
     option_items = MainWindow::MENU.assoc("Opções").last.compact
     check.("Opções: configurações foram para a janela Configurações",
            option_items.none? { |item| %i[toggle_reader clear_permissions extensions suite_setup app_update].include?(item[1]) } &&
@@ -429,11 +485,22 @@ runner = Thread.new do
       check.("extensão: preparação mostra passos e caminho para concluir no navegador", guide_ready && !attempts.empty?)
       address = eval_in.(settings_view, "document.querySelector('nav a[data-section=geral]').click(); document.getElementById('site-url').value")
       check.("configurações: seção Geral mostra o endereço salvo", address == "#{BASE}/softexpert", address.inspect)
+      eval_in.(settings_view, "document.querySelector('nav a[data-section=atalhos]').click()")
+      navigation_ui = eval_in.(settings_view, "document.querySelectorAll('#shortcut-rows .shortcut-row').length === 7 && !document.getElementById('atalhos').hidden && document.getElementById('capture-paths').value.includes('/capture/')")
+      check.("configurações: sete atalhos editáveis e listas dos dois splits", navigation_ui)
+      eval_in.(settings_view, "document.getElementById('secondary-paths').value = '/secondary-test'; document.getElementById('navigation-form').requestSubmit()")
+      check.("configurações: formulário salva regras de split em uso", wait_until(5) { Settings.secondary_paths == ['/secondary-test'] })
+      Settings.save_pref("secondary_paths", [])
       on_ui { app.settings_window.close }
       check.("configurações: janela fecha sem afetar as abas", !!wait_until(5) { app.settings_window.nil? && win.tabs.include?(tab1) })
     end
     app.extension_setup = original_setup
     choose_open = lambda do |view, button_id, choice|
+      on_ui { view.data[:win].sync_chrome }
+      30.times do
+        break if eval_in.(view, "document.getElementById(#{button_id.to_json})?.getAttribute('aria-haspopup') === 'menu'")
+        sleep 0.1
+      end
       native_popup = Win32.method(:popup_menu)
       opened = Queue.new
       begin
@@ -597,6 +664,16 @@ runner = Thread.new do
       numbers = eval_in.(tab1.right, "[...document.querySelectorAll('table.grid tbody tr:nth-child(3) td:not(.rowh)')].map(c => [c.textContent, c.classList.contains('num')])")
       check.("Excel: formatos da célula preservam código numérico sem separadores artificiais",
              numbers == [["13000222", true], ["13.000.222", true], ["1234,50", true], ["00000222", true], ["12,50%", true], ["01/01/2025", true], ["0013000222", false]], numbers.inspect)
+      formatted = eval_in.(tab1.right, <<~JS)
+        (() => {
+          const cell = document.querySelector('table.grid tbody tr:nth-child(4) td:nth-child(2)');
+          const css = getComputedStyle(cell);
+          return cell.rowSpan === 2 && cell.colSpan === 2 && css.whiteSpace === 'pre-wrap' &&
+            css.textAlign === 'center' && css.color === 'rgb(0, 51, 153)' && css.backgroundColor === 'rgb(255, 255, 0)' &&
+            getComputedStyle(document.querySelector('table.grid tbody tr:nth-child(6)')).display === 'none';
+        })()
+      JS
+      check.("Excel: mesclagem, quebra de texto, cores e linhas ocultas preservadas", formatted)
       eval_in.(tab1.right, "document.querySelectorAll('#sheets button')[1].click()")
       sleep 0.5
       t2 = eval_in.(tab1.right, "(document.querySelector('table.grid')||{}).innerText||''").to_s
@@ -685,8 +762,30 @@ if OfficeConvert.available?("Word") && OfficeConvert.available?("Excel")
     end
     info = JSON.parse(state.to_s) rescue {}
     extra = label == "XLS" ? info["txt"].to_s.include?("Parafuso") : true
-    check.("leitor: #{label} antigo convertido pelo #{label == 'DOC' ? 'Word (PDF)' : 'Excel (planilha)'} e exibido",
+    check.(label == "DOC" ? "DOC convertido para PDF e exibido no FAST" : "XLS convertido pelo Excel e exibido",
            info["ok"] && info["kind"] == label && extra, state)
+    entry = on_ui { app.reader_sessions[v.data[:reader_id]] }
+    if label == "DOC"
+      item = DocReader.selected_file(entry[:session])
+      check.("DOC: prévia PDF separada do original", item[:ext] == ".doc" && item[:render_ext] == ".pdf" && item[:file] != item[:render_file])
+      check.("DOC: visualização não abre Word externamente", word_launched.empty?)
+      entry[:session][:download_allowed] = false
+      pdf = File.join(tmp, "word-exportado.pdf")
+      saved_dialog = Win32.method(:save_file_dialog)
+      begin
+        Win32.define_singleton_method(:save_file_dialog) { |*| pdf }
+        on_ui { app.reader_context(v); win.sync_chrome }
+        ready_export = wait_until(5) { app.reader_export_state(entry) }
+        eval_in.(chrome, "document.getElementById('btn-export-reader').click()")
+        check.("Word: exportar PDF funciona com original bloqueado para download", ready_export && wait_until(OfficeConvert::TIMEOUT + 5) { File.file?(pdf) } && File.binread(pdf).start_with?("%PDF") && !app.reader_download_state(entry)[:allowed])
+      ensure
+        Win32.define_singleton_method(:save_file_dialog, saved_dialog)
+        entry[:session][:download_allowed] = true
+        on_ui { app.reader_context(v); win.sync_chrome }
+      end
+    else
+      check.("Excel: exportação para PDF não aparece", !app.reader_export_state(entry) && eval_in.(chrome, "document.getElementById('btn-export-reader').classList.contains('hidden')"))
+    end
     original_ext = label.downcase
     download_from.(chrome, "btn-download-reader", File.binread(File.join(ROOT, "tools/fixtures/teste.#{original_ext}")), "convertido-#{original_ext}", ".#{original_ext}")
   end
@@ -696,12 +795,75 @@ else
 end
     end
 
+    ["protocolo", "download"].each do |source|
+      on_ui { win.close_split(tab1) }
+      url = source == "download" ? '/package.zip' : "sesuite-file-net:#{["#{BASE}/doc/leitor-pacote"].pack('m0')}"
+      on_ui { tab1.left.execute_script("location.href = #{url.to_json}") }
+      wait_message = false
+      20.times do
+        wait_message = eval_in.(chrome, "!document.getElementById('reader-wait').classList.contains('hidden') && document.getElementById('reader-wait').textContent.includes('Aguarde.....')")
+        break if wait_message
+        sleep 0.05
+      end
+      check.("ZIP via #{source}: Aguarde aparece durante download e preparo", wait_message)
+      package_view = wait_until(10) { tab1.right if tab1.right && DocReader.viewer_page?(tab1.right.source) }
+      has_list = false
+      30.times do
+        has_list = package_view && eval_in.(package_view, "document.querySelectorAll('#files option').length === 2 && !document.getElementById('file-bar').hidden")
+        break if has_list
+        sleep 0.1
+      end
+      check.("ZIP via #{source}: lista todos os arquivos", has_list)
+      finished = wait_until(5) { !app.reader_waiting?(win) }
+      check.("ZIP via #{source}: Aguarde desaparece ao exibir o documento", finished && eval_in.(chrome, "document.getElementById('reader-wait').classList.contains('hidden')"))
+      if package_view && has_list
+        eval_in.(package_view, "document.getElementById('files').value = '1'; document.getElementById('files').dispatchEvent(new Event('change'))")
+        loaded = false
+        40.times do
+          loaded = eval_in.(package_view, "!!document.querySelector('table.grid') && document.getElementById('title').textContent === 'planilha.xlsx'")
+          break if loaded
+          sleep 0.1
+        end
+        check.("ZIP via #{source}: seleção abre outro arquivo", loaded)
+        download_from.(chrome, "btn-download-reader", XLSX, "pacote-#{source}", ".xlsx")
+        if source == "download"
+          choose_open.(chrome, "btn-promote-split", 1)
+          check.("ZIP baixado: aplicativo original recebe o arquivo selecionado", File.extname(launched.last) == ".xlsx" && File.binread(launched.last) == XLSX)
+        end
+      end
+    end
+    on_ui { win.close_split(tab1) }
+
+    waiting_entries = on_ui { [{ wait_token: app.reader_wait_start(win) }, { wait_token: app.reader_wait_start(win) }] }
+    on_ui { app.reader_wait_finish(waiting_entries.first) }
+    on_ui { true }
+    check.("Aguarde permanece enquanto houver outra abertura em andamento", on_ui { app.reader_waiting?(win) })
+    on_ui { app.reader_wait_finish(waiting_entries.last) }
+    check.("Aguarde encerra após a última abertura", wait_until(5) { !app.reader_waiting?(win) })
+    failed_open = Queue.new
+    on_ui { app.start_reader(win, tab1.left, "#{BASE}/missing-reader.jnlp", original: -> { failed_open << true }) }
+    check.("falha de preparo não deixa Aguarde preso na tela", failed_open.pop(timeout: 5) && wait_until(5) { !app.reader_waiting?(win) })
+
     on_ui { win.set_split_ratio(0.5, false) } # sem split: não deve quebrar
     on_ui { win.open_url_in_split(tab1, "#{BASE}/capture/doc.html") }
     check.("abrir URL no split programaticamente", wait_until(8) { tab1.right&.source.to_s.include?("/capture/") })
     on_ui { win.switch_tab(tab1.id) } # a divisória só existe na aba ativa
     on_ui { win.set_split_ratio(0.4, true) }
     check.("tamanho do split memorizado", (Settings.split_ratio_for("#{BASE}/capture/doc.html") - 0.4).abs < 0.001)
+
+    # Três views simultâneas; navegação específica do principal é encaminhada ao secundário.
+    Settings.save_pref("secondary_paths", ["/second"])
+    on_ui { tab1.left.execute_script("window.open('#{BASE}/second', '_blank')") }
+    secondary = wait_until(10) { tab1.secondary if tab1.secondary&.source.to_s.end_with?("/second") }
+    check.("split secundário abre terceiro painel mantendo origem e principal", secondary && on_ui { tab1.left && tab1.right && tab1.secondary })
+    geometry = eval_in.(chrome, "JSON.stringify({ right: document.getElementById('split-right-header').getBoundingClientRect().toJSON(), secondary: document.getElementById('secondary-header').getBoundingClientRect().toJSON(), star: !!document.getElementById('btn-split-favorites') })")
+    geometry = JSON.parse(geometry)
+    check.("terceiro painel é menor, sem sobreposição, com favorito ao lado do +", geometry["star"] && geometry["secondary"]["width"] < geometry["right"]["width"] && geometry["secondary"]["left"] >= geometry["right"]["right"])
+    on_ui { win.set_split_ratio(0.5, false) }
+    original_right = on_ui { tab1.right }
+    on_ui { win.close_split(tab1, target: :secondary) }
+    check.("fechar secundário preserva split principal", on_ui { tab1.secondary.nil? && tab1.right == original_right && !original_right.closed? })
+    Settings.save_pref("secondary_paths", [])
 
     if tab2
       on_ui { win.handle_tab_drag_end("id" => tab2.id, "outside" => true) }
@@ -736,6 +898,12 @@ sleep 1
   ensure
     sleep 0.5
     on_ui { app.windows.dup.each(&:close_window) } rescue nil
+    word_launched.each do |path|
+      File.chmod(0o644, path) if File.file?(path)
+      parent = File.expand_path(File.dirname(path))
+      temp_prefix = File.expand_path(Dir.tmpdir).tr("\\", "/").downcase + "/"
+      FileUtils.rm_rf(parent) if parent.tr("\\", "/").downcase.start_with?(temp_prefix) && File.basename(parent).start_with?("sesuite-word-")
+    end
     sleep 2
     UI.post { UI.quit }
   end

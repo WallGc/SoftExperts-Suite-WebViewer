@@ -132,11 +132,29 @@
   .split-action-btn.download { width: auto; gap: 5px; padding: 0 8px; font: 12px "Segoe UI", sans-serif; }
   .split-action-btn.download:hover:not(:disabled) { background: var(--btn-hover); }
   .split-action-btn:disabled { opacity: .5; cursor: default; }
+  #btn-split-favorites { display:flex; align-items:center; justify-content:center; width:32px; height:30px;
+    margin-right:4px; border:0; background:transparent; color:var(--text-dim); cursor:pointer; }
+  #btn-split-favorites:hover { background:var(--btn-hover); color:var(--text); }
+  #secondary-divider { position:absolute; top:70px; bottom:0; width:6px; background:var(--divider); cursor:col-resize;
+    display:flex; align-items:center; justify-content:center; }
+  #secondary-divider:hover, #secondary-divider.dragging { background:var(--accent); }
+  #secondary-header { position:absolute; top:70px; height:26px; display:flex; align-items:center;
+    padding-left:8px; font-size:11px; background:var(--split-header); color:var(--text-dim); overflow:hidden; }
+  #btn-app-update { color:var(--accent); font-weight:600; border:1px solid currentColor; height:24px; margin:0 12px 0 auto; padding:0 10px; }
+  #btn-app-update:not(.hidden) + #mode-btn { margin-left:0; }
+  #btn-app-update:disabled { opacity:.7; cursor:default; }
+  #reader-wait { position:absolute; top:38px; left:50%; transform:translateX(-50%); height:26px; z-index:10;
+    display:flex; align-items:center; gap:8px; padding:0 14px; border:1px solid var(--accent); border-radius:5px;
+    color:var(--text); background:var(--dock-bg); box-shadow:0 2px 8px #0003; pointer-events:none; }
+  .reader-wait-spinner { width:13px; height:13px; border:2px solid var(--bar-border); border-top-color:var(--accent);
+    border-radius:50%; animation:reader-wait-spin .8s linear infinite; }
+  @keyframes reader-wait-spin { to { transform:rotate(360deg); } }
 </style>
 </head>
 <body>
   <div id="top-bar">
     <nav id="menu-bar"></nav>
+    <button id="btn-app-update" class="sc-btn hidden" title="Atualizar aplicativo" aria-label="Atualizar aplicativo"></button>
     <button id="mode-btn" class="sc-btn" title="">Normal</button>
     <div id="shortcuts"></div>
   </div>
@@ -151,10 +169,17 @@
     <div id="tabs-list" role="tablist"></div>
     <div id="tab-drag-hint" class="hidden"></div>
     <button id="btn-dock-other-window" class="hidden" title="Arraste uma aba até aqui ou clique para enviar a aba ativa para a outra janela aberta">↩ Outra Janela</button>
+    <button id="btn-split-favorites" title="Favoritos do split" aria-label="Favoritos do split" aria-haspopup="menu">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="m8 1.5 2 4 4.5.7-3.3 3.2.8 4.5-4-2.1-4 2.1.8-4.5L1.5 6.2 6 5.5Z"/></svg>
+    </button>
     <button id="btn-new-tab" title="Nova Aba (Ctrl+Shift+N)" aria-label="Nova Aba">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.75.75 0 0 1 .75.75v4.5h4.5a.75.75 0 0 1 0 1.5h-4.5v4.5a.75.75 0 0 1-1.5 0v-4.5h-4.5a.75.75 0 0 1 0-1.5h4.5v-4.5A.75.75 0 0 1 8 2z"/></svg>
     </button>
   </header>
+
+  <div id="reader-wait" class="hidden" role="status" aria-live="polite" aria-atomic="true">
+    <span class="reader-wait-spinner" aria-hidden="true"></span><span>Aguarde.....</span>
+  </div>
 
   <div id="split-divider" class="hidden" title="Arraste para redimensionar o painel"><div class="split-divider-grip"></div></div>
   <div id="split-right-header" class="hidden">
@@ -164,12 +189,19 @@
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5v9m-3-3 3 3 3-3M2.5 11v2.5h11V11"/></svg>
         <span>Baixar</span>
       </button>
+      <button id="btn-export-reader" class="split-action-btn download hidden" title="Exportar Word para PDF" disabled>Exportar</button>
       <button id="btn-promote-split" class="split-action-btn promote" title="Abrir painel em uma Nova Aba">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M8.636 3.5a.5.5 0 0 0-.5-.5H1.5A1.5 1.5 0 0 0 0 4.5v10A1.5 1.5 0 0 0 1.5 16h10a1.5 1.5 0 0 0 1.5-1.5V7.864a.5.5 0 0 0-1 0V14.5a.5.5 0 0 1-.5.5h-10a.5.5 0 0 1-.5-.5v-10a.5.5 0 0 1 .5-.5h6.636a.5.5 0 0 0 .5-.5z"/><path fill-rule="evenodd" d="M16 .5a.5.5 0 0 0-.5-.5h-5a.5.5 0 0 0 0 1h3.793L6.146 9.146a.5.5 0 1 0 .708.708L15 1.707V5.5a.5.5 0 0 0 1 0v-5z"/></svg>
       </button>
       <button id="btn-close-split" class="split-action-btn close" title="Fechar painel">✕</button>
     </div>
   </div>
+
+  <div id="secondary-divider" class="hidden" title="Redimensionar split secundário"><div class="split-divider-grip"></div></div>
+  <div id="secondary-header" class="hidden"><span>Secundário</span><div class="split-header-actions">
+    <button id="btn-promote-secondary" class="split-action-btn promote" title="Abrir painel secundário em nova aba" aria-label="Abrir painel secundário em nova aba">↗</button>
+    <button id="btn-close-secondary" class="split-action-btn close" title="Fechar painel secundário" aria-label="Fechar painel secundário">✕</button>
+  </div></div>
 
 <script>
 (() => {
@@ -295,6 +327,8 @@
     const download = $("btn-download-reader");
     download.classList.toggle("hidden", !reader);
     download.disabled = !reader?.download;
+    $("btn-export-reader").classList.toggle("hidden", !reader?.word);
+    $("btn-export-reader").disabled = !reader?.export;
     download.title = reader?.downloadReason || "Baixar arquivo original";
     openReader.title = reader ? "Opções de abertura do documento" : "Abrir painel em uma Nova Aba";
     openReader.setAttribute("aria-label", openReader.title);
@@ -310,6 +344,32 @@
     $("btn-download-reader").disabled = true;
     send("reader_action", { action: "download" });
   });
+  $("btn-export-reader").onclick = () => { $("btn-export-reader").disabled = true; send("reader_action", { action: "export" }); };
+  $("btn-app-update").onclick = () => { $("btn-app-update").disabled = true; send("install_update"); };
+  $("btn-split-favorites").onclick = () => {
+    const rect = $("btn-split-favorites").getBoundingClientRect();
+    send("split_favorites", { x: rect.left, y: rect.bottom });
+  };
+  $("btn-close-secondary").onclick = () => send("split_close", { panel: "secondary" });
+  $("btn-promote-secondary").onclick = () => send("split_promote", { panel: "secondary" });
+  let secondaryDragging = false, secondaryRatio = null;
+  $("secondary-divider").addEventListener("pointerdown", (event) => {
+    secondaryDragging = true; secondaryRatio = null;
+    $("secondary-divider").setPointerCapture(event.pointerId);
+    $("secondary-divider").classList.add("dragging");
+  });
+  $("secondary-divider").addEventListener("pointermove", (event) => {
+    if (!secondaryDragging) return;
+    secondaryRatio = Math.max(.15, Math.min(.40, (window.innerWidth - event.clientX) / window.innerWidth));
+    send("secondary_ratio", { ratio: secondaryRatio, final: false });
+  });
+  function endSecondaryDrag() {
+    if (!secondaryDragging) return;
+    secondaryDragging = false; $("secondary-divider").classList.remove("dragging");
+    if (secondaryRatio !== null) send("secondary_ratio", { ratio: secondaryRatio, final: true });
+  }
+  $("secondary-divider").addEventListener("pointerup", endSecondaryDrag);
+  $("secondary-divider").addEventListener("pointercancel", endSecondaryDrag);
   $("btn-close-split").addEventListener("click", () => send("split_close"));
 
   // ---------------------------------------------------------------- divisória do split
@@ -322,7 +382,7 @@
   });
   dividerEl.addEventListener("pointermove", (e) => {
     if (!splitDragging) return;
-    const ratio = Math.min(0.85, Math.max(0.15, Number((e.clientX / Math.max(400, window.innerWidth)).toFixed(3))));
+    const ratio = Math.min(0.85, Math.max(0.15, Number((e.clientX / Math.max(200, state.secondary ? state.secondary.left - state.secondary.resizerWidth - 6 : window.innerWidth - 6)).toFixed(3))));
     lastRatio = ratio; updateBadge(ratio);
     send("split_ratio", { ratio, final: false });
   });
@@ -399,6 +459,26 @@
   // ---------------------------------------------------------------- render
   function render() {
     renderReaderActions();
+    $("reader-wait").classList.toggle("hidden", !state.readerWaiting);
+    const update = state.update || {}, updateButton = $("btn-app-update");
+    const updating = ["installing", "downloading"].includes(update.status);
+    const ready = update.status === "ready";
+    const available = update.status === "available" || (update.status === "error" && update.version);
+    updateButton.classList.toggle("hidden", !available && !updating && !ready);
+    updateButton.disabled = !!update.busy || ready;
+    updateButton.textContent = ready ? "Atualização pronta" : updating ? "Atualizando aplicativo…" : "Atualizar aplicativo";
+    updateButton.title = ready ? "Feche todas as janelas e abra novamente para usar a nova versão."
+      : `Versão ${update.version || "nova"} disponível. Clique para escolher quando instalar.`;
+
+    const secondary = state.secondary;
+    $("secondary-header").classList.toggle("hidden", !secondary);
+    $("secondary-divider").classList.toggle("hidden", !secondary);
+    if (secondary) {
+      $("secondary-header").style.left = secondary.left + "px";
+      $("secondary-header").style.width = secondary.width + "px";
+      $("secondary-divider").style.left = (secondary.left - secondary.resizerWidth) + "px";
+      $("secondary-divider").style.width = secondary.resizerWidth + "px";
+    }
     badgeEl.classList.toggle("hidden", !!state.reader);
     renderTabs();
     dockBtn.classList.toggle("hidden", (state.windowCount || 1) < 2);

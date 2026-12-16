@@ -1,6 +1,8 @@
 ﻿# Executa o atualizador real com respostas GitHub simuladas e atalhos/registro desativados.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\packaging\Common.ps1"
+function Confirm-AppUpdate { param($Current, $Version); $global:sesuiteConfirmations++; return $global:sesuiteConsent }
+function Show-AppMessage { param($Message, $Error); $global:sesuiteMessages += $Message }
 function Register-UserApp { throw 'Teste tentou gravar no registro.' }
 function New-AppShortcuts { }
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('sesuite-updater-test-' + [guid]::NewGuid().ToString('N'))
@@ -38,13 +40,16 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot\..\packaging\Update.ps1" -Destination $scripts
     $common = Get-Content -LiteralPath "$PSScriptRoot\..\packaging\Common.ps1" -Raw -Encoding UTF8
     # Alteracao restrita a copia de teste: mantem o codigo do atualizador intacto.
-    Write-Utf8 (Join-Path $scripts 'Common.ps1') ($common + "`nfunction New-AppShortcuts { }`nfunction Register-UserApp { throw 'Registro real bloqueado no teste.' }`n")
-    foreach ($scenario in @('success', 'checksum', 'older', 'prerelease', 'url', 'package-version')) {
+    Write-Utf8 (Join-Path $scripts 'Common.ps1') ($common + "`nfunction New-AppShortcuts { }`nfunction Confirm-AppUpdate { param(`$Current, `$Version); `$global:sesuiteConfirmations++; return `$global:sesuiteConsent }`nfunction Show-AppMessage { param(`$Message, `$Error); `$global:sesuiteMessages += `$Message }`nfunction Register-UserApp { throw 'Registro real bloqueado no teste.' }`n")
+    foreach ($scenario in @('check-only', 'manual-check', 'declined', 'unconfirmed', 'success', 'checksum', 'older', 'prerelease', 'url', 'package-version')) {
         $root = Join-Path $testRoot $scenario
         New-Item -ItemType Directory -Path $root | Out-Null
         [void](Install-Package $initial $root $false)
         Write-Utf8 (Join-Path $root 'config.json') '{"custom":true}'
         $global:sesuiteDownloads = 0
+        $global:sesuiteConfirmations = 0
+        $global:sesuiteMessages = @()
+        $global:sesuiteConsent = $scenario -ne 'declined'
         $global:sesuiteHashFixture = (Get-FileHash -LiteralPath $global:sesuiteNextPackage -Algorithm SHA256).Hash
         $prefix = 'https://github.com/WallGc/SoftExperts-Suite-WebViewer/releases/download/v1.3.0/'
         $global:sesuiteReleaseFixture = [pscustomobject]@{ tag_name='v1.3.0'; draft=$false; prerelease=$false; assets=@(
@@ -58,16 +63,26 @@ try {
             url { $global:sesuiteReleaseFixture.assets[0].browser_download_url = 'https://example.org/other.zip' }
             package-version { $global:sesuiteReleaseFixture.tag_name = 'v1.4.0' }
         }
-        & "$scripts\Update.ps1" -InstallRoot $root
+        if ($scenario -eq 'check-only') { & "$scripts\Update.ps1" -InstallRoot $root }
+        elseif ($scenario -eq 'manual-check') { & "$scripts\Update.ps1" -InstallRoot $root -Interactive }
+        elseif ($scenario -eq 'unconfirmed') { & "$scripts\Update.ps1" -InstallRoot $root -Install }
+        else { & "$scripts\Update.ps1" -InstallRoot $root -Install -Interactive }
         $selected = (Get-Content -LiteralPath (Join-Path $root 'current.txt') -Raw).Trim()
         $statusPath = Join-Path $root 'update-status.json'
         $details = if (Test-Path -LiteralPath $statusPath) { Get-Content -LiteralPath $statusPath -Raw } else { 'sem status' }
         Assert ($selected -eq $(if ($scenario -eq 'success') { '1.3.0' } else { '1.2.0' })) "Selecao incorreta no cenario $scenario. $details"
         Assert ((Get-Content -LiteralPath (Join-Path $root 'config.json') -Raw) -eq '{"custom":true}') "Config perdida: $scenario"
-        if ($scenario -eq 'older') { Assert ($global:sesuiteDownloads -eq 0) 'Downgrade fez download.' }
+        if ($scenario -in @('check-only', 'manual-check', 'declined', 'unconfirmed')) {
+            Assert ($global:sesuiteDownloads -eq 0) "Download sem consentimento: $scenario"
+            Assert ($global:sesuiteConfirmations -eq $(if ($scenario -eq 'declined') { 1 } else { 0 })) "Confirmacao incorreta: $scenario"
+            Assert ((Read-Json $statusPath).status -eq $(if ($scenario -eq 'unconfirmed') { 'error' } else { 'available' })) "Status incorreto: $scenario"
+        }
+        elseif ($scenario -eq 'older') { Assert ($global:sesuiteDownloads -eq 0) 'Downgrade fez download.' }
+        elseif ($scenario -eq 'success') { Assert ($global:sesuiteConfirmations -eq 1) 'Instalacao sem confirmacao.'; Assert ((Read-Json $statusPath).status -eq 'ready') 'Conclusao nao comunicada.' }
         elseif ($scenario -ne 'success') {
             Assert ((Read-Json (Join-Path $root 'update-status.json')).status -eq 'error') "Erro nao registrado: $scenario"
         }
     }
     Write-Host "OK: $count verificacoes do atualizador, sem rede, registro ou atalhos reais."
 } finally { Remove-OwnedDirectory ([IO.Path]::GetTempPath()) $testRoot }
+exit 0 # cenários negativos do atualizador não devem vazar LASTEXITCODE=1 para o chamador

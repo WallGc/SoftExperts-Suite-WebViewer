@@ -10,7 +10,7 @@ require_relative "doc_reader"
 
 class SettingsWindow
   URL = "https://#{DocReader::HOST}/settings.html"
-  SECTIONS = %w[geral extensao aplicativo].freeze
+  SECTIONS = %w[geral atalhos extensao aplicativo].freeze
   WIDTH = 1035 # ~10% maior que a versão inicial (940)
   HEIGHT = 680
 
@@ -152,12 +152,20 @@ class SettingsWindow
       # Primeira configuração: as abas que mostravam a tela de endereço vão para o SE Suite.
       @app.site_configured unless was_configured
       { restart: result[:restart], status: status }
+    when "save_navigation"
+      Settings.save_navigation(msg)
+      @app.windows.each(&:build_menu)
+      @app.broadcast
+      { status: status }
     when "set_mode"
       @app.apply_reader_mode(msg["mode"] == "Fast")
       { status: status }
     when "set_check_updates"
       Settings.save_pref("check_updates", msg["value"] == true)
       { status: status }
+    when "install_update"
+      raise "A atualização está indisponível ou já está em andamento." unless AppUpdate.start(interactive: true, install: true)
+      { started: true }
     when "check_updates_now"
       raise "A verificação de atualizações está disponível na versão instalada do aplicativo." unless AppUpdate.start(interactive: true)
       { started: true }
@@ -175,6 +183,8 @@ class SettingsWindow
   def status
     root = AppPaths.install_root
     {
+      update: AppUpdate.state,
+      **Settings.navigation_settings,
       base_url: SuiteSite.base_url, site_error: SuiteSite.error,
       mode: @app.reader_on ? "Fast" : "Normal",
       check_updates: Settings.config["Check Updates"] != false && Settings.pref("check_updates") != false,

@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory = $true)][string]$InstallRoot, [switch]$Interactive)
+﻿param([Parameter(Mandatory = $true)][string]$InstallRoot, [switch]$Interactive, [switch]$Install)
 . "$PSScriptRoot\Common.ps1"
 $lock = $null
 $download = $null
@@ -19,6 +19,7 @@ try {
     $version = $release.tag_name -creplace '^v', ''
     Assert-Version $version
     if ([version]$version -le [version]$current) {
+        Write-Utf8 (Join-Path $InstallRoot 'update-status.json') (@{ version = $current; status = 'current'; checked_at = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json)
         if ($Interactive) { Show-AppMessage "Voce ja esta na versao mais recente ($current)." }
         exit 0
     }
@@ -29,6 +30,14 @@ try {
     foreach ($item in @($asset[0], $checksums[0])) {
         if (-not $item.browser_download_url.StartsWith($prefix, [StringComparison]::Ordinal)) { throw 'Endereco do pacote invalido.' }
     }
+    Write-Utf8 (Join-Path $InstallRoot 'update-status.json') (@{ version = $version; status = 'available'; checked_at = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json)
+    if (-not $Install) {
+        if ($Interactive) { Show-AppMessage "A versao $version esta disponivel. Clique em Atualizar aplicativo na barra superior para escolher quando instalar." }
+        exit 0
+    }
+    if (-not $Interactive) { throw 'A atualizacao exige confirmacao do usuario.' }
+    if (-not (Confirm-AppUpdate $current $version)) { exit 0 }
+    Write-Utf8 (Join-Path $InstallRoot 'update-status.json') (@{ version = $version; status = 'downloading'; checked_at = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json)
     $download = Join-Path $InstallRoot ('download-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $download | Out-Null
     $package = Join-Path $download 'package.zip'
@@ -45,7 +54,7 @@ try {
 } catch {
     $message = $_.Exception.Message
     if (Test-Path -LiteralPath $InstallRoot) {
-        Write-Utf8 (Join-Path $InstallRoot 'update-status.json') (@{ status = 'error'; error = $message; checked_at = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json)
+        Write-Utf8 (Join-Path $InstallRoot 'update-status.json') (@{ version = $version; status = 'error'; error = $message; checked_at = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json)
     }
     if ($Interactive) { Show-AppMessage "Nao foi possivel atualizar: $message" $true }
     exit 1

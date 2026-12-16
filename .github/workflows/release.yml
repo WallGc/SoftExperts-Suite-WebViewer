@@ -38,9 +38,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/hidden-process-test.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/app-update-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/reader-files-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/session-bridge-test.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/extension-setup-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/excel-format-test.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/edge-cookies-test.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

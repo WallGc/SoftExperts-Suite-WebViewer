@@ -15,6 +15,14 @@ function Read-Json([string]$Path) {
     Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
+function Confirm-AppUpdate([string]$Current, [string]$Version) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $text = "A versao $Version esta disponivel (versao instalada: $Current).`n`nDeseja baixar e instalar agora?`nO aplicativo continuara aberto. Depois, feche todas as janelas e abra novamente para usar a nova versao."
+    return [Windows.Forms.MessageBox]::Show($text, $script:AppName,
+        [Windows.Forms.MessageBoxButtons]::YesNo, [Windows.Forms.MessageBoxIcon]::Question,
+        [Windows.Forms.MessageBoxDefaultButton]::Button2) -eq [Windows.Forms.DialogResult]::Yes
+}
+
 function Assert-Version([string]$Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Versao invalida: $Version" }
     [void][version]$Version

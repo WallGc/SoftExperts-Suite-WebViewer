@@ -15,7 +15,7 @@ require_relative "settings_window"
 # Telas e links conferidos nos logs (cliques no menu do próprio SoftExpert, seção "Mais acessados")
 # e no menu do sistema (WorkspaceMenuLogic/getMenusWorkspace) em 25/11/2026.
 # Formato: page=<id da tela>,<produto>. Na versão nova DC021/DC003 viraram DC010 e WF007 virou WF022.
-URL_DC010 = "workspace?page=1100350,87"
+URL_DC010 = "workspace?page=1100350,73"
 URL_DC005 = "workspace?page=1200255,73"
 URL_DC006 = "workspace?page=1103825,73"
 URL_WF008 = "workspace?page=1003011,104"
@@ -32,7 +32,7 @@ TOP_HEIGHT = MENU_BAR_HEIGHT + TAB_BAR_HEIGHT
 SPLIT_HEADER_HEIGHT = 26
 RESIZER_WIDTH = 6
 
-Tab = Struct.new(:id, :title, :full_title, :manual, :left, :right, :ratio, :split_url, :pending_url,
+Tab = Struct.new(:id, :title, :full_title, :manual, :left, :right, :ratio, :split_url, :pending_url, :secondary, :secondary_url, :secondary_ratio,
                  keyword_init: true)
 
 # ============================================================================
@@ -301,6 +301,7 @@ class BrowserApp
 
   def trace_log = ->(cat, msg) { log(cat, msg) }
 
+
   # ---------------------------------------------------------- permissões do site
   # Pergunta uma vez por site + tipo e grava a resposta em browser_data/permissions.json.
   def handle_permission(win, req)
@@ -361,6 +362,23 @@ class BrowserApp
 
   def reader_sessions = (@reader_sessions ||= {})
 
+  def reader_wait_start(win)
+    token = Object.new
+    (@reader_waits ||= {})[token] = win
+    UI.post { win.sync_chrome if @windows.include?(win) }
+    token
+  end
+
+  def reader_waiting?(win) = (@reader_waits || {}).value?(win)
+
+  def reader_wait_finish(entry)
+    token = entry.delete(:wait_token) or return
+    UI.post do
+      win = (@reader_waits || {}).delete(token)
+      win.sync_chrome if win && @windows.include?(win)
+    end
+  end
+
   # Protocolos do SoftExpert (sesuite-file-net:, urigeneric:...). Depois que o lançador .exe roda
   # uma vez, o SoftExpert chama direto "sesuite-file-net:<base64 do .jnlp>" em vez de baixar o .exe.
   # Modo Fast: abre no leitor do app; modo Normal: Windows abre no aplicativo padrão.
@@ -373,7 +391,7 @@ class BrowserApp
   end
 
   def start_reader(win, view, jnlp, original: nil)
-    entry = { exe: nil, launch: false, session: nil, original: original }
+    entry = { exe: nil, launch: false, session: nil, original: original, wait_token: reader_wait_start(win) }
     log("LEITOR", "abrindo documento no app (modo leitura): #{jnlp}")
     show = lambda do |session| # abre o painel uma vez (cedo, se houver conversão do Office)
       UI.post do
@@ -396,11 +414,20 @@ class BrowserApp
   end
 
   def reader_launch_original(entry)
+    reader_wait_finish(entry)
     entry[:session][:checkin] = nil if entry[:session] # quem libera o arquivo agora é o aplicativo original
     if entry[:original] # veio pelo protocolo sesuite-file-net: -> repassa ao Windows
       entry[:original].call
     elsif entry[:exe]
       launch_file(entry[:exe])
+    elsif entry[:session]&.dig(:local_package)
+      session = entry[:session]
+      item = DocReader.selected_file(session)
+      dir = Dir.mktmpdir("sesuite-original-")
+      name = File.basename(item[:name]).gsub(/[<>:"\/\\|?*\x00-\x1f]/, "_").sub(/[. ]+\z/, "")
+      destination = File.join(dir, name.empty? ? item[:file] : name)
+      FileUtils.cp(File.join(session[:dir], item[:file]), destination)
+      launch_file(destination)
     else
       entry[:launch] = true # executa quando o download do .exe terminar
     end
@@ -409,11 +436,12 @@ class BrowserApp
   # Mensagens do viewer.html (só aceitas de páginas do leitor)
   def reader_download_state(entry)
     session = entry[:session]
+    item = DocReader.selected_file(session)
     if !session[:download_allowed]
       { allowed: false, reason: "Download desativado pelo SoftExpert para este documento." }
     elsif entry[:downloading]
       { allowed: false, reason: "Salvando arquivo..." }
-    elsif !File.file?(File.join(session[:dir], session[:file]))
+    elsif !File.file?(File.join(session[:dir], item[:file]))
       { allowed: false, reason: "Arquivo indisponível. Reabra o documento para baixar." }
     else
       { allowed: true, reason: "Baixar arquivo original" }
@@ -425,7 +453,8 @@ class BrowserApp
     entry = reader_sessions[view.data[:reader_id]]
     return unless entry && win
     download = reader_download_state(entry)
-    view.post_json(type: "reader_context", embedded: view.data[:role] == :right,
+    view.post_json(type: "reader_context", embedded: %i[right secondary].include?(view.data[:role]),
+                   export: reader_export_state(entry), word: OfficeConvert::WORD_EXTS.include?(DocReader.selected_file(entry[:session])[:ext]),
                    windows: reader_windows(win), download: download[:allowed], downloadReason: download[:reason])
   end
 
@@ -452,13 +481,26 @@ class BrowserApp
         return
       end
       win.move_reader(view, new_window: msg["action"] == "abrir_janela", target: target)
+    when "select_file"
+      index = msg["index"]
+      files = entry[:session][:files] || []
+      return unless index.is_a?(Integer) && index.between?(0, files.size - 1)
+      entry[:session][:selected] = index
+      reader_context(view)
+      view.data[:win].sync_chrome
+    when "export"
+      reader_export(entry, view)
     when "download"
       reader_download(entry, view)
     when "abrir_original"
       log("LEITOR", "usuário pediu o aplicativo original: #{title}")
       reader_launch_original(entry)
-    when "aberto" then log("LEITOR", "exibido no app: #{title}")
-    when "erro" then log("LEITOR", "erro ao exibir #{title}: #{msg['erro']}")
+    when "aberto"
+      reader_wait_finish(entry)
+      log("LEITOR", "exibido no app: #{title}")
+    when "erro"
+      reader_wait_finish(entry)
+      log("LEITOR", "erro ao exibir #{title}: #{msg['erro']}")
     end
   end
 
@@ -474,9 +516,10 @@ class BrowserApp
     entry[:downloading] = true
     begin
       session = entry[:session]
-      source = File.join(session[:dir], session[:file])
-      name = session[:name].to_s.gsub(/[<>:"\/\\|?*\x00-\x1f]/, "_").sub(/[. ]+\z/, "")
-      name = session[:file] if name.empty?
+      item = DocReader.selected_file(session)
+      source = File.join(session[:dir], item[:file])
+      name = File.basename(item[:name]).to_s.gsub(/[<>:"\/\\|?*\x00-\x1f]/, "_").sub(/[. ]+\z/, "")
+      name = item[:file] if name.empty?
       path = Win32.save_file_dialog(view.data[:win].hwnd, name, "Baixar arquivo original")
       if path
         FileUtils.cp(source, path)
@@ -495,8 +538,51 @@ class BrowserApp
     end
   end
 
+  def reader_export_state(entry)
+    item = DocReader.selected_file(entry[:session])
+    OfficeConvert::WORD_EXTS.include?(item[:ext]) && !item[:pending] && !entry[:exporting] &&
+      (item[:render_ext] == ".pdf" || OfficeConvert.available?("Word"))
+  end
+
+  def reader_export(entry, view)
+    return unless reader_export_state(entry)
+    session = entry[:session]
+    item = DocReader.selected_file(session)
+    name = File.basename(item[:name]).sub(/\.[^.]+\z/, ".pdf").gsub(/[<>:"\/\\|?*\x00-\x1f]/, "_")
+    path = Win32.save_file_dialog(view.data[:win].hwnd, name, "Exportar Word para PDF")
+    return reader_context(view) unless path
+    entry[:exporting] = true
+    reader_context(view)
+    view.data[:win].sync_chrome
+    Thread.new do
+      begin
+        source = if item[:render_ext] == ".pdf"
+                   File.join(session[:dir], item[:render_file])
+                 else
+                   OfficeConvert.convert(File.join(session[:dir], item[:file]), vars: item[:vars] || {})
+                 end
+        FileUtils.cp(source, path)
+        message = "PDF exportado para #{path}"
+        log("LEITOR", message)
+      rescue StandardError => e
+        message = "Não foi possível exportar para PDF: #{e.message}"
+        log("LEITOR", message)
+      ensure
+        UI.post do
+          entry[:exporting] = false
+          unless view.closed?
+            view.post_json(type: "download_result", message: message)
+            reader_context(view)
+            view.data[:win].sync_chrome
+          end
+        end
+      end
+    end
+  end
+
   def reader_closed(id)
     entry = reader_sessions.delete(id) or return
+    reader_wait_finish(entry)
     log("LEITOR", "leitor fechado: #{entry[:session][:title]}")
     DocReader.cleanup(entry[:session], log: trace_log)
   end
@@ -543,6 +629,42 @@ class BrowserApp
       return
     end
 
+    if win&.reader_on && req.filename.downcase.end_with?(".zip")
+      entry = { wait_token: reader_wait_start(win) }
+      dir = Dir.mktmpdir("sesuite-pacote-")
+      req.path = File.join(dir, "pacote.zip")
+      req.handled!
+      req.on_completed do |final, ok|
+        Thread.new do
+          begin
+            if ok
+              shown = false
+              show = lambda do |session|
+                UI.post do
+                  next if shown
+                  shown = true
+                  entry[:session] = session
+                  reader_sessions[session[:id]] = entry
+                  win.open_reader(view, DocReader.viewer_url(session[:id]))
+                end
+              end
+              session = DocReader.prepare_package(final, name: req.filename, log: trace_log) { |early| show.call(early) }
+              show.call(session)
+            else
+              reader_wait_finish(entry)
+            end
+          rescue StandardError => e
+            reader_wait_finish(entry)
+            log("LEITOR", "falha ao abrir pacote: #{e.message}")
+            UI.post { Win32.message_box("Não foi possível abrir o pacote: #{e.message}") }
+          ensure
+            FileUtils.rm_rf(dir)
+          end
+        end
+      end
+      return
+    end
+
     done = req.defer
     UI.post do
       path = Win32.save_file_dialog(win.hwnd, req.default_path)
@@ -582,26 +704,20 @@ class MainWindow
       ["Configurações...", :settings],
       ["Sair", :quit]
     ]],
-    ["Documento", [
-      ["Documento (DC010) [Aba]\tCtrl+1", [:new_tab, URL_DC010]],
-      ["Documento (DC010) [Sub]\tCtrl+Alt+1", [:navigate_current, URL_DC010]],
-      nil,
-      ["Matriz documento X posto de cópias (DC005) [Aba]\tCtrl+2", [:new_tab, URL_DC005]],
-      ["Matriz documento X posto de cópias (DC005) [Sub]\tCtrl+Alt+2", [:navigate_current, URL_DC005]],
-      nil,
-      ["Matriz documento X usuário (DC006) [Aba]\tCtrl+3", [:new_tab, URL_DC006]],
-      ["Matriz documento X usuário (DC006) [Sub]\tCtrl+Alt+3", [:navigate_current, URL_DC006]]
-    ]],
-    ["Workflow", [
-      ["Tarefas (WF008)", [:new_tab, URL_WF008]],
-      ["Inicialização (WF003)", [:new_tab, URL_WF003]],
-      ["Workflow (WF022)", [:new_tab, URL_WF022]]
-    ]]
+    ["Atalhos", []]
   ].freeze
 
-  DOC_KEYS = { 0x31 => URL_DC010, 0x32 => URL_DC005, 0x33 => URL_DC006 }.freeze
+  def menu_items
+    MENU.map do |label, items|
+      next [label, items] unless label == "Atalhos"
+      [label, Settings.shortcuts.each_with_index.flat_map do |link, index|
+        number = index + 1
+        [["#{link['label']} [Nesta aba]\tCtrl+#{number}", [:navigate_current, link["url"]]],
+         ["#{link['label']} [Nova aba]\tCtrl+Alt+#{number}", [:new_tab, link["url"]]], nil]
+      end + [["Configurar atalhos...", [:settings, "atalhos"]]]]
+    end
+  end
 
-  # Botões no canto direito da 1ª linha (só texto)
   SHORTCUTS = [
     { label: "Atualizar", cmd: :refresh, title: "Atualizar aba e painel (F5)" },
     { label: "Abrir no navegador", cmd: :open_in_browser, title: "Abrir a página atual no navegador padrão (Ctrl+Shift+P)" }
@@ -706,9 +822,11 @@ class MainWindow
   # Os menus não usam a barra de menu nativa (que o Windows sempre desenha clara):
   # são botões na barra de abas (HTML, segue o tema) que abrem menus suspensos nativos.
   def build_menu
+    @popups&.each_value { |menu| Win32.call(:DestroyMenu, menu) }
+    @commands = {}
     @popups = {}
     id = 1000
-    MENU.each do |label, items|
+    menu_items.each do |label, items|
       pop = Win32.call(:CreatePopupMenu)
       items.each do |item|
         if item.nil?
@@ -840,11 +958,11 @@ class MainWindow
     alt = Win32.key_down?(Win32::VK_MENU)
     cmd =
       if vk == 0x74 && !ctrl && !alt then :refresh # F5
-      elsif ctrl && alt && !shift && DOC_KEYS[vk] then [:navigate_current, DOC_KEYS[vk]]
+      elsif ctrl && !shift && (0x31..0x39).include?(vk) && (link = Settings.shortcuts[vk - 0x31])
+        [alt ? :new_tab : :navigate_current, link["url"]]
       elsif ctrl && alt && !shift && vk == 0x4D then :toggle_reader # M
       elsif ctrl && !alt && !shift
         case vk
-        when 0x31, 0x32, 0x33 then [:new_tab, DOC_KEYS[vk]]
         when 0x45 then :rename          # E
         when 0x4E then :new_window      # N
         when 0x50 then :iframe_in_browser # P
@@ -885,19 +1003,29 @@ class MainWindow
     end
 
     @split_css = nil
+    @secondary_css = nil
     @tabs.each do |tab|
       active = tab.id == @active_id
+      secondary_width = tab.secondary ? (w * (tab.secondary_ratio || Settings.pref("secondary_ratio") || 0.20)).floor : 0
+      available = w - (tab.secondary ? secondary_width + rz : 0)
       if tab.right
-        lw = ((w - rz) * (tab.ratio || Settings::DEFAULT_SPLIT_RATIO)).floor
-        rw = [w - lw - rz, 100].max
+        lw = ((available - rz) * (tab.ratio || Settings::DEFAULT_SPLIT_RATIO)).floor
+        rw = available - lw - rz
         tab.left&.bounds = [0, top, lw, h]
-        tab.right.bounds = [lw + rz, top + header, lw + rz + rw, h]
-        tab.left&.visible = active
+        tab.right.bounds = [lw + rz, top + header, available, h]
         tab.right.visible = active
         @split_css = { leftWidth: (lw / @scale).round, rightWidth: (rw / @scale).round, resizerWidth: RESIZER_WIDTH } if active
       else
-        tab.left&.bounds = [0, top, w, h]
-        tab.left&.visible = active
+        tab.left&.bounds = [0, top, available, h]
+      end
+      tab.left&.visible = active
+      if tab.secondary
+        tab.secondary.bounds = [available + rz, top + header, w, h]
+        tab.secondary.visible = active
+      end
+      if active
+        @secondary_css = tab.secondary ? { left: ((available + rz) / @scale).round,
+          width: (secondary_width / @scale).round, resizerWidth: RESIZER_WIDTH } : nil
       end
     end
     @temp_views.each { |v| v.bounds = [0, top, w, h] }
@@ -909,11 +1037,13 @@ class MainWindow
       type: "state",
       tabs: @tabs.map do |t|
         { id: t.id, title: t.title.to_s[0, 30], fullTitle: t.full_title, split: !t.right.nil?, ratio: t.ratio,
-          loading: !!(t.left.nil? || t.left.data[:loading] || t.right&.data&.dig(:loading)) }
+          loading: !!(t.left.nil? || t.left.data[:loading] || t.right&.data&.dig(:loading) || t.secondary&.data&.dig(:loading)) }
       end,
-      active: @active_id, split: @split_css, windowCount: @app.windows.size, menus: MENU.map(&:first),
+      active: @active_id, split: @split_css, secondary: @secondary_css, windowCount: @app.windows.size, menus: MENU.map(&:first),
       shortcuts: SHORTCUTS.map { |s| shortcut_state(s) },
+      readerWaiting: @app.reader_waiting?(self),
       iframe: !active_iframe_src.nil?,
+      update: AppUpdate.state,
       mode: @reader_on ? "Fast" : "Normal",
       reader: split_reader_state
     )
@@ -934,7 +1064,7 @@ class MainWindow
     entry = @app.reader_sessions[view&.data&.dig(:reader_id)]
     return nil unless entry
     download = @app.reader_download_state(entry)
-    { doc: entry[:session][:id], download: download[:allowed], downloadReason: download[:reason], windows: @app.reader_windows(self) }
+    { doc: entry[:session][:id], word: OfficeConvert::WORD_EXTS.include?(DocReader.selected_file(entry[:session])[:ext]), export: @app.reader_export_state(entry), download: download[:allowed], downloadReason: download[:reason], windows: @app.reader_windows(self) }
   end
 
   def refresh_ui
@@ -943,7 +1073,7 @@ class MainWindow
   end
 
   def each_view(&blk)
-    [@chrome, *@tabs.flat_map { |t| [t.left, t.right] }, *@temp_views].compact.reject(&:closed?).each(&blk)
+    [@chrome, *@tabs.flat_map { |t| [t.left, t.right, t.secondary] }, *@temp_views].compact.reject(&:closed?).each(&blk)
   end
 
   # ---------------------------------------------------------- mensagens da barra de abas
@@ -958,8 +1088,16 @@ class MainWindow
     when "rename_cancel" then active_tab&.left&.focus
     when "reorder" then reorder_tab(msg["id"], msg["index"])
     when "drag_end" then UI.post { handle_tab_drag_end(msg) }
-    when "split_close" then UI.post { close_split(active_tab) }
-    when "split_promote" then UI.post { promote_split(active_tab) }
+    when "split_close" then UI.post { close_split(active_tab, target: msg["panel"] == "secondary" ? :secondary : :right) }
+    when "secondary_ratio"
+      tab = active_tab
+      if tab&.secondary
+        tab.secondary_ratio = msg["ratio"].to_f.clamp(0.15, 0.40)
+        Settings.save_pref("secondary_ratio", tab.secondary_ratio) if msg["final"]
+        refresh_ui
+      end
+    when "split_favorites" then UI.post { show_split_favorites(msg) }
+    when "split_promote" then UI.post { promote_split(active_tab, target: msg["panel"] == "secondary" ? :secondary : :right) }
     when "reader_action"
       view = active_tab&.right
       if view && DocReader.viewer_page?(view.source)
@@ -973,6 +1111,7 @@ class MainWindow
       end
     when "split_ratio" then set_split_ratio(msg["ratio"], msg["final"])
     when "menu" then UI.post { show_menu(msg["name"], msg["x"], msg["y"]) } # menu é modal: fora do handler
+    when "install_update" then UI.post { AppUpdate.start(interactive: true, install: true) }
     when "toggle_mode" then UI.post { run_command(:toggle_reader) }
     when "open_settings" then UI.post { run_command([:settings, msg["section"]]) }
     when "shortcut"
@@ -1036,6 +1175,7 @@ class MainWindow
     @active_id = @tabs[[idx, @tabs.size - 1].min].id if @active_id == id
     tab.left&.close
     tab.right&.close
+    tab.secondary&.close
     refresh_ui
     active_tab&.left&.focus
   end
@@ -1074,6 +1214,7 @@ class MainWindow
   def refresh
     tab = active_tab or return
     tab.left&.reload
+    tab.secondary&.reload
     tab.right&.reload
   end
 
@@ -1109,8 +1250,9 @@ class MainWindow
     idx = @tabs.index { |t| t.id == id } or return nil
     tab = @tabs.delete_at(idx)
     tab.left&.visible = false
+    tab.secondary&.visible = false
     tab.right&.visible = false
-    moving = [tab.left, tab.right].compact
+    moving = [tab.left, tab.right, tab.secondary].compact
     temps = @temp_views.select { |v| moving.include?(v.data[:origin]) }
     @temp_views -= temps
     tab.instance_variable_set(:@temps, temps)
@@ -1120,7 +1262,7 @@ class MainWindow
   end
 
   def attach_tab(tab, index = nil)
-    views = [tab.left, tab.right].compact + Array(tab.instance_variable_get(:@temps))
+    views = [tab.left, tab.right, tab.secondary].compact + Array(tab.instance_variable_get(:@temps))
     views.each do |v|
       v.parent_window = @hwnd
       v.data[:win] = self
@@ -1166,58 +1308,89 @@ class MainWindow
 
   # ---------------------------------------------------------- split
 
-  def set_right_view(tab, view, url = nil)
-    old = tab.right
-    view.data[:role] = :right
+  def set_right_view(tab, view, url = nil, target: :right)
+    old = tab[target]
+    view.data[:role] = target
     view.data[:win] = self
     view.data.delete(:origin)
     @temp_views.delete(view)
     eff = url || view.source
-    tab.right = view
-    tab.split_url = eff
-    tab.ratio = Settings.split_ratio_for(eff)
+    tab[target] = view
+    tab[target == :secondary ? :secondary_url : :split_url] = eff
+    tab.ratio = Settings.split_ratio_for(eff) if target == :right
     old.close if old && old != view
-    log("SPLIT", "--", "painel direito -> #{eff.to_s[0, 120]}")
+    log("SPLIT", "--", "painel #{target} -> #{eff.to_s[0, 120]}")
     refresh_ui
   end
 
-  def open_url_in_split(tab, url)
-    tab.split_url = url
-    tab.ratio = Settings.split_ratio_for(url)
-    if tab.right && !tab.right.closed?
-      navigate_view(tab.right, url)
+  def open_url_in_split(tab, url, target: :right)
+    return unless tab
+    url = SuiteSite.resolve(url)
+    tab[target == :secondary ? :secondary_url : :split_url] = url
+    tab.ratio = Settings.split_ratio_for(url) if target == :right
+    if tab[target] && !tab[target].closed?
+      navigate_view(tab[target], url)
       refresh_ui
       return
     end
     @app.env.create_view(@hwnd) do |view|
       next view.close unless @tabs.include?(tab)
-      setup_content_view(view, role: :right)
-      tab.right&.close
-      tab.right = view
+      setup_content_view(view, role: target)
+      tab[target]&.close
+      tab[target] = view
       navigate_view(view, url)
       refresh_ui
     end
   end
 
-  def close_split(tab)
-    return unless tab&.right
-    log("SPLIT", "--", "fechando painel")
-    old = tab.right
-    tab.right = nil
-    tab.split_url = nil
+  def close_split(tab, target: :right)
+    return unless tab && tab[target]
+    log("SPLIT", "--", "fechando painel #{target}")
+    old = tab[target]
+    tab[target] = nil
+    tab[target == :secondary ? :secondary_url : :split_url] = nil
     old.close
     refresh_ui
     tab.left&.focus
   end
 
-  def promote_split(tab)
-    return unless tab&.right
-    view = tab.right
-    tab.right = nil
-    tab.split_url = nil
-    log("SPLIT", "--", "promovendo painel para nova aba")
+  def promote_split(tab, target: :right)
+    return unless tab && tab[target]
+    view = tab[target]
+    tab[target] = nil
+    tab[target == :secondary ? :secondary_url : :split_url] = nil
     promote_to_tab(view)
     @app.broadcast
+  end
+
+  def show_split_favorites(msg)
+    tab = active_tab or return
+    menu = Win32.call(:CreatePopupMenu)
+    actions = {}
+    options = [["Favoritar página atual → split principal", :right, active_iframe_src || tab.left&.source],
+               ["Favoritar página atual → split secundário", :secondary, active_iframe_src || tab.left&.source],
+               ["Favoritar link do split principal", :right, tab.right&.source],
+               ["Favoritar link do split secundário", :secondary, tab.secondary&.source]]
+    options.each_with_index do |(label, target, url), index|
+      flags = Win32::MF_STRING | (url && !DocReader.viewer_page?(url) ? 0 : Win32::MF_GRAYED)
+      Win32.call(:AppendMenuW, menu, flags, index + 1, Win32.wstr(label))
+      actions[index + 1] = [target, url]
+    end
+    Win32.call(:AppendMenuW, menu, Win32::MF_SEPARATOR, 0, 0)
+    Win32.call(:AppendMenuW, menu, Win32::MF_STRING, 10, Win32.wstr("Configurar links e atalhos..."))
+    ox, oy = Win32.client_origin_on_screen(@hwnd)
+    id = Win32.popup_menu(menu, @hwnd, ox + (msg["x"].to_f * @scale).round, oy + (msg["y"].to_f * @scale).round)
+    if id == 10
+      @app.open_settings(owner: @hwnd, section: "atalhos")
+    elsif (choice = actions[id])
+      target, url = choice
+      Settings.favorite_split(url, target)
+      open_url_in_split(tab, url, target: target)
+    end
+  rescue ArgumentError => e
+    Win32.message_box(e.message)
+  ensure
+    Win32.call(:DestroyMenu, menu) if menu
   end
 
   def set_split_ratio(ratio, final)
@@ -1236,7 +1409,7 @@ class MainWindow
   def close_window
     return if @closing
     @closing = true
-    views = [*@tabs.flat_map { |t| [t.left, t.right] }, *@temp_views, @chrome].compact
+    views = [*@tabs.flat_map { |t| [t.left, t.right, t.secondary] }, *@temp_views, @chrome].compact
     @tabs.clear
     @temp_views.clear
     views.each(&:close)
@@ -1252,7 +1425,7 @@ class MainWindow
     view.navigate(url)
   end
 
-  def tab_of(view) = @tabs.find { |t| t.left == view || t.right == view }
+  def tab_of(view) = @tabs.find { |t| t.left == view || t.right == view || t.secondary == view }
 
   def setup_content_view(view, role:, origin: nil)
     view.data[:role] = role
@@ -1318,13 +1491,13 @@ class MainWindow
     case view.data[:role]
     when :temp
       route_temp(view, uri, :starting) if Settings.capture_path?(uri)
-    when :left
-      # navegação iniciada pela página (não por nós) para um Capture Path -> abre no split
-      if !view.data[:programmatic] && !redirect && Settings.capture_path?(uri) && (tab = tab_of(view))
-        log("SPLIT", "--", "navegação da aba interceptada para o split -> #{uri[0, 120]}")
+    when :left, :right, :secondary
+      target = Settings.split_target(uri)
+      if target && target != view.data[:role] && !view.data[:programmatic] && !redirect && (tab = tab_of(view))
+        log("SPLIT", "--", "navegação interceptada para #{target} -> #{uri[0, 120]}")
         cancel.call
         view.data[:loading] = false
-        UI.post { open_url_in_split(tab, uri) }
+        UI.post { open_url_in_split(tab, uri, target: target) }
       end
     end
   end
@@ -1338,9 +1511,10 @@ class MainWindow
   # Move a própria view: mantém zoom, conteúdo e sessão até o leitor ser fechado.
   def move_reader(view, new_window: false, target: nil)
     tab = tab_of(view) or return
-    if tab.right == view
-      tab.right = nil
-      tab.split_url = nil
+    if tab.right == view || tab.secondary == view
+      role = tab.right == view ? :right : :secondary
+      tab[role] = nil
+      tab[role == :right ? :split_url : :secondary_url] = nil
       reader_tab = promote_to_tab(view)
     else
       reader_tab = tab
@@ -1370,11 +1544,11 @@ class MainWindow
 
     case view.data[:role]
     when :temp then route_temp(view, url, :navigated)
-    when :right
+    when :right, :secondary
       tab = tab_of(view)
       if tab && !Settings.blank_or_ignored?(url)
-        tab.split_url = url
-        tab.ratio = Settings.split_ratio_for(url)
+        tab[view.data[:role] == :secondary ? :secondary_url : :split_url] = url
+        tab.ratio = Settings.split_ratio_for(url) if view.data[:role] == :right
         refresh_ui
       end
     end
@@ -1402,8 +1576,8 @@ class MainWindow
     if view.data[:role] == :temp
       @temp_views.delete(view)
       view.close
-    elsif (tab = @tabs.find { |t| t.right == view })
-      close_split(tab)
+    elsif (tab = @tabs.find { |t| t.right == view || t.secondary == view })
+      close_split(tab, target: tab.secondary == view ? :secondary : :right)
     elsif (tab = @tabs.find { |t| t.left == view })
       close_tab(tab.id)
     end
@@ -1442,7 +1616,7 @@ class MainWindow
     if Settings.capture_path?(url)
       if origin_tab
         log("SPLIT", "--", "popup (#{trigger}) é Capture Path -> painel direito")
-        set_right_view(origin_tab, view, url)
+        set_right_view(origin_tab, view, url, target: Settings.split_target(url))
       else
         promote_to_tab(view)
       end

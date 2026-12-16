@@ -19,9 +19,11 @@ require "tmpdir"
 require "uri"
 require "zlib"
 require_relative "office_convert"
+require_relative "reader_archive"
 
 module DocReader
   HOST = "leitor.sesuite-webviewer.example"
+  AUXILIARY_EXTS = %w[.ini .exp].freeze
   ROOT = File.join(Dir.tmpdir, "sesuite-leitor")
   VIEWER_FILES = %w[viewer.html viewer.js jszip.min.js docx-preview.min.js ssf.js excel-format.js extensions.html extensions.js setup.html setup.js settings.html settings.js].freeze
 
@@ -84,8 +86,8 @@ module DocReader
     end
 
     params = args["paramExe"].to_s.scan(/"([^"]*)"/).flatten
-    doc_id = vars["IDDOCUMENT"] || vars["CDDOCUMENT"] || params[5]
-    rev = vars["NMREVISION"] || vars["NRREVISION"] || params[6]
+    doc_id = vars["IDDOCUMENT"] || vars["CDDOCUMENT"] || (params[5] if params[5].to_s.strip.match?(/\A[\w.\/-]+\z/))
+    rev = vars["NMREVISION"] || vars["NRREVISION"]
     title = vars["NMTITLE"] || vars["NMDOCUMENT"]
     display = if doc_id && title then "#{doc_id}#{rev ? " (Rev. #{rev})" : ''} - #{title}"
               elsif doc_id then "Documento #{doc_id}#{rev ? " (Rev. #{rev})" : ''}"
@@ -95,40 +97,88 @@ module DocReader
     id = SecureRandom.hex(8)
     dir = File.join(ROOT, id)
     FileUtils.mkdir_p(dir)
-    file = "documento#{ext}"
-    File.binwrite(File.join(dir, file), body)
     flags = args.slice("disableprint", "disablesave", "disablebuttons", "permission")
-    info = { title: display, name: File.basename(path), file: file, ext: ext, label: ext.delete(".").upcase,
-             size: body.bytesize, flags: flags, vars: vars.reject { |k, _| k != k.upcase }, created: Time.now.iso8601 }
-    info_path = File.join(dir, "info.json")
-
     session = { id: id, dir: dir, ext: ext, title: display, size: body.bytesize, sha1: Digest::SHA1.hexdigest(body),
-                file: file, name: File.basename(path), download_allowed: download_allowed?(flags),
+                download_allowed: download_allowed?(flags), selected: 0,
                 checkin: args["checkin"].to_s.then { |u| u.empty? || u == "false" ? nil : u },
                 temp_cleaner: args["tempCleanerUrl"].to_s.then { |u| u.empty? ? nil : u },
                 cookie_for: cookie_for }
+    populate(session, body, name: File.basename(path), ext: ext, flags: flags, vars: vars,
+             password: params[0], log: log) { |early| yield early if block_given? }
 
-    # Formato antigo (.doc, .xls...): converte com o Word/Excel da máquina. O painel já abre
-    # (bloco on_early) mostrando "convertendo" e a página atualiza sozinha quando terminar.
-    if (target = OfficeConvert.target_ext(ext))
-      app = target == ".pdf" ? "Word" : "Excel"
-      File.write(info_path, JSON.generate(info.merge(pending: "Convertendo o arquivo #{info[:label]} com o #{app}...")))
-      yield session if block_given?
-      t0 = Time.now
+    session
+  end
+
+  # Arquivos de um pacote são expostos individualmente; o download preserva os bytes originais.
+  def populate(session, body, name:, ext:, flags: {}, vars: {}, password: nil, log:)
+    entries = ext == ".zip" ? ReaderArchive.entries(body) : [{ name: name, body: body }]
+    documents = entries.reject { |entry| AUXILIARY_EXTS.include?(File.extname(entry[:name]).downcase) }
+    raise Error, "Pacote sem arquivos para leitura" if documents.empty?
+    session[:files] = documents.each_with_index.map do |entry, index|
+      extension = File.extname(entry[:name]).downcase
+      extension = sniff(entry[:body], "") if extension.empty?
+      file = "arquivo-#{index}#{extension}"
+      File.binwrite(File.join(session[:dir], file), entry[:body])
+      companion = entries.find { |item| item[:name].downcase == entry[:name].sub(/\.[^.]+\z/, ".exp").downcase }
+      values = companion ? vars.merge(exp_vars(companion[:body], utf8: companion[:body].dup.force_encoding("UTF-8").valid_encoding?)) : vars
+      { name: entry[:name], file: file, ext: extension, label: extension.delete(".").upcase,
+        size: entry[:body].bytesize, vars: values.reject { |key, _| key != key.upcase } }
+    end
+    session[:file] = session[:files][0][:file]
+    session[:name] = session[:files][0][:name]
+    session[:info] = { title: session[:title], flags: flags, created: Time.now.iso8601 }
+    session[:files].each do |item|
+      next unless OfficeConvert.target_ext(item[:ext])
+      next if OfficeConvert::WORD_EXTS.include?(item[:ext]) && item[:ext] != ".doc" && !OfficeConvert.available?("Word")
+      app = OfficeConvert::WORD_EXTS.include?(item[:ext]) ? "Word" : "Excel"
+      item[:pending] = "Preparando #{item[:name]} com o #{app}..."
+    end
+    write_info(session)
+    yield session if block_given?
+    session[:files].each do |item|
+      break if session[:cleaned]
+      next unless item[:pending]
       begin
-        converted = OfficeConvert.convert(File.join(dir, file), vars: vars, password: params[0])
-        info[:file] = File.basename(converted)
-        info[:ext] = target
-        log.call("LEITOR", format("%s convertido com o %s em %.1fs", info[:label], app, Time.now - t0))
+        converted = OfficeConvert.convert(File.join(session[:dir], item[:file]), vars: item[:vars], password: password)
+        item[:render_file] = File.basename(converted)
+        item[:render_ext] = File.extname(converted)
+        log.call("LEITOR", "#{item[:label]} convertido para #{item[:render_ext]}")
       rescue StandardError => e
-        info[:note] = e.message
-        log.call("LEITOR", "não converteu #{info[:label]}: #{e.message}")
+        item[:note] = e.message
+        log.call("LEITOR", "não converteu #{item[:label]}: #{e.message}")
+      ensure
+        item.delete(:pending)
+        write_info(session) unless session[:cleaned]
       end
     end
-    File.write(info_path, JSON.generate(info))
-    log.call("LEITOR", "pronto: #{display} (#{info[:label]}#{info[:ext] == ext ? '' : " -> #{info[:ext]}"}, " \
-                       "#{body.bytesize} bytes, #{vars.size / 2} variáveis .exp)")
+    log.call("LEITOR", "pronto: #{session[:title]} (#{session[:files].size} arquivo(s))")
     session
+  end
+
+  def write_info(session)
+    first = session[:files].first
+    data = session[:info].merge(first).merge(file: first[:render_file] || first[:file],
+      ext: first[:render_ext] || first[:ext], files: session[:files])
+    path = File.join(session[:dir], "info.json")
+    File.write("#{path}.tmp", JSON.generate(data), encoding: "UTF-8")
+    File.rename("#{path}.tmp", path)
+  end
+
+  def selected_file(session)
+    session[:files] ? session[:files].fetch(session[:selected] || 0) : session
+  end
+
+  def prepare_package(path, name:, log:)
+    body = File.binread(path)
+    id = SecureRandom.hex(8)
+    dir = File.join(ROOT, id)
+    FileUtils.mkdir_p(dir)
+    session = { id: id, dir: dir, ext: ".zip", title: name, size: body.bytesize,
+                download_allowed: true, selected: 0, local_package: true }
+    populate(session, body, name: name, ext: ".zip", log: log) { |early| yield early if block_given? }
+  rescue StandardError
+    FileUtils.rm_rf(dir) if dir
+    raise
   end
 
   # Ao fechar o leitor: checkin (como o visualizador oficial ao fechar sem alterar) + limpeza

@@ -82,6 +82,11 @@
   .browser button { margin-top: 8px; align-self: flex-start; }
   #guide { border-color: var(--accent); }
   #guide ol { margin: 6px 0 4px; padding-left: 20px; }
+  .shortcut-row { display:grid; grid-template-columns:28px 1fr 1.6fr auto auto auto; gap:6px; align-items:center; margin:8px 0; }
+  .shortcut-row input { min-width:0; width:100%; }
+  .shortcut-row button { padding:4px 8px; }
+  textarea { width:100%; min-height:125px; resize:vertical; padding:10px; color:var(--text); background:var(--card);
+    border:1px solid var(--line); border-radius:6px; font:12px Consolas,monospace; }
 </style></head>
 <body>
   <nav aria-label="Seções">
@@ -89,6 +94,7 @@
     <a href="#geral" data-section="geral">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M14.2 8h-1.6M3.4 8H1.8M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1M12.4 12.4l-1.1-1.1M4.7 4.7 3.6 3.6"/></svg>
       Geral</a>
+    <a href="#atalhos" data-section="atalhos">☆ Atalhos e split</a>
     <a href="#extensao" data-section="extensao">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5h2.5v1.8a1.2 1.2 0 1 0 2.4 0V2.5h2.6v3.8h-1.8a1.2 1.2 0 1 0 0 2.4h1.8v4.8H2.5V9.2h1.8a1.2 1.2 0 1 0 0-2.4H2.5V2.5H6z"/></svg>
       Extensão do navegador<span id="ext-badge" class="badge" aria-hidden="true"></span></a>
@@ -122,6 +128,31 @@
       </div>
     </section>
 
+    <section id="atalhos" data-section="atalhos" hidden>
+      <h2>Atalhos e split</h2>
+      <p class="lead">Personalize os atalhos e os links que abrem nos painéis.</p>
+      <form id="navigation-form">
+        <div class="card">
+          <h3>Atalhos</h3>
+          <p>A ordem define a numeração: Ctrl+1 a Ctrl+9 abre na aba atual; Ctrl+Alt+1 a Ctrl+Alt+9 abre em nova aba.</p>
+          <div id="shortcut-rows"></div>
+          <button id="add-shortcut" type="button">Adicionar atalho</button>
+        </div>
+        <div class="card">
+          <h3>Split principal</h3>
+          <p>Um link ou caminho por linha. Remova a linha para parar de abrir esse link no painel.</p>
+          <textarea id="capture-paths" aria-label="Links do split principal" spellcheck="false"></textarea>
+        </div>
+        <div class="card">
+          <h3>Split secundário</h3>
+          <p>Abre um terceiro painel menor, junto com a origem e o split principal. Adicione links também pela estrela ao lado do +.</p>
+          <textarea id="secondary-paths" aria-label="Links do split secundário" spellcheck="false"></textarea>
+        </div>
+        <button id="save-navigation" class="primary" type="submit">Salvar atalhos e links</button>
+        <div id="navigation-msg" class="msg" role="status" aria-live="polite"></div>
+      </form>
+    </section>
+
     <section id="extensao" data-section="extensao" hidden>
       <h2>Extensão do navegador</h2>
       <p class="lead">Compartilha a sessão do SE Suite entre o aplicativo e o navegador.</p>
@@ -153,10 +184,10 @@
       <p class="lead">Versão, atualizações e dados locais.</p>
       <div class="card">
         <div class="row between">
-          <div><h3>Atualizar automaticamente</h3><p style="margin:0">Verifica novas versões em segundo plano ao abrir o app.</p></div>
-          <label class="switch"><input id="auto-update" type="checkbox" aria-label="Atualizar automaticamente"><span></span></label>
+          <div><h3>Verificar atualizações automaticamente</h3><p style="margin:0">Avisa quando houver uma nova versão. A instalação só começa depois da sua confirmação.</p></div>
+          <label class="switch"><input id="auto-update" type="checkbox" aria-label="Verificar atualizações automaticamente"><span></span></label>
         </div>
-        <div class="row" style="margin-top:14px"><button id="update-now">Verificar atualizações agora</button><small id="update-hint"></small></div>
+        <div class="row" style="margin-top:14px"><button id="update-now">Verificar atualizações agora</button><button id="install-update" class="primary" hidden>Atualizar aplicativo</button><small id="update-hint"></small></div>
         <div id="update-msg" class="msg" role="status" aria-live="polite"></div>
       </div>
       <div class="card">

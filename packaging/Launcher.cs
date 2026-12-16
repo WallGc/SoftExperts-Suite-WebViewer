@@ -37,6 +37,7 @@ internal static class Launcher {
             if (update || uninstall) {
                 info.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
                 info.Arguments = "-NoProfile -ExecutionPolicy Bypass -File " + Quote(Path.Combine(folder, "packaging", update ? "Update.ps1" : "Uninstall.ps1")) + " -InstallRoot " + Quote(root) + " -Interactive";
+                if (update) info.Arguments += " -Install";
                 info.CreateNoWindow = true;
                 info.WindowStyle = ProcessWindowStyle.Hidden;
             } else {

@@ -23,6 +23,15 @@ module Settings
 
   EXTERNAL_SCHEMES = %w[seged softexpert urigeneric sesuite-file-net].freeze
   DEFAULT_SPLIT_RATIO = 0.70
+  DEFAULT_SHORTCUTS = [
+    { "label" => "Documento (DC010)", "url" => "workspace?page=1100350,73" },
+    { "label" => "Inicialização (WF003)", "url" => "workspace?page=108084,104" },
+    { "label" => "Workflow (WF022)", "url" => "workspace?page=201206302,104" },
+    { "label" => "Ações e planos (PL001)", "url" => "workspace?page=174217134,174" },
+    { "label" => "Execução de treinamento (TR009)", "url" => "workspace?page=22,129" },
+    { "label" => "Planejamento de treinamento (TR007)", "url" => "workspace?page=21,129" },
+    { "label" => "Registro de treinamento (TR012)", "url" => "workspace?page=41,129" }
+  ].freeze
 
   class << self
     attr_reader :config, :config_source
@@ -60,7 +69,63 @@ module Settings
 
     attr_reader :config_error
 
-    def capture_paths = Array(@config["Capture Paths"]).map(&:downcase)
+    def capture_paths = Array(pref("capture_paths") || @config["Capture Paths"]).map(&:downcase)
+    def secondary_paths = Array(pref("secondary_paths")).map(&:downcase)
+    def shortcuts = pref("shortcuts") || DEFAULT_SHORTCUTS
+
+    def split_target(url)
+      return if blank_or_ignored?(url)
+      lower = decoded(url).downcase
+      return :secondary if secondary_paths.any? { |path| lower.include?(path) }
+      :right if capture_paths.any? { |path| lower.include?(path) }
+    end
+
+    def navigation_settings
+      { shortcuts: shortcuts, capture_paths: capture_paths, secondary_paths: secondary_paths }
+    end
+
+    def valid_link(value)
+      value = value.to_s.strip
+      raise ArgumentError, "Informe um link HTTP/HTTPS ou caminho do SE Suite." if value.empty? || value.match?(/[\s\\\x00-\x1f]/)
+      uri = URI.parse(value)
+      if uri.scheme
+        raise ArgumentError, "Use links HTTP ou HTTPS." unless %w[http https].include?(uri.scheme.downcase) && uri.host && !uri.userinfo
+      elsif value.start_with?("//") || value.include?(":") || value.start_with?("#", "?")
+        raise ArgumentError, "Caminho de link inválido."
+      end
+      value
+    rescue URI::InvalidURIError
+      raise ArgumentError, "Link inválido."
+    end
+
+    def save_navigation(data)
+      links = data.fetch("shortcuts")
+      raise ArgumentError, "Use até nove atalhos." unless links.is_a?(Array) && links.size <= 9
+      links = links.map do |item|
+        label = item.fetch("label").to_s.strip
+        raise ArgumentError, "Informe o nome de cada atalho." if label.empty? || label.size > 100
+        { "label" => label, "url" => valid_link(item.fetch("url")) }
+      end
+      paths = %w[capture_paths secondary_paths].to_h do |key|
+        list = data.fetch(key)
+        raise ArgumentError, "Lista de links inválida." unless list.is_a?(Array) && list.size <= 100
+        [key, list.map { |path| valid_link(path).downcase }.uniq]
+      end
+      save_preferences(paths.merge("shortcuts" => links))
+    end
+
+    def favorite_split(url, target)
+      uri = URI.parse(valid_link(url))
+      path = uri.path.to_s
+      raise ArgumentError, "Abra uma página do sistema para adicionar aos favoritos." if path.empty? || path == "/" || uri.host == "leitor.sesuite-webviewer.example"
+      # workspace distingue telas pela consulta; formulários usam o caminho sem tokens temporários.
+      path += "?page=#{URI.decode_www_form(uri.query.to_s).to_h['page']}" if uri.path.end_with?("/workspace") && uri.query.to_s.include?("page=")
+      key = target == :secondary ? "secondary_paths" : "capture_paths"
+      other = target == :secondary ? "capture_paths" : "secondary_paths"
+      save_preferences(key => ((target == :secondary ? secondary_paths : capture_paths) + [path.downcase]).uniq,
+                       other => (target == :secondary ? capture_paths : secondary_paths) - [path.downcase])
+      path
+    end
     def debug? = @config["Debug"] != false
     def log? = @config["Log"] != false
 
@@ -78,9 +143,7 @@ module Settings
     end
 
     def capture_path?(url)
-      return false if blank_or_ignored?(url)
-      lower = decoded(url).downcase
-      capture_paths.any? { |p| lower.include?(p) }
+      !split_target(url).nil?
     end
 
     def external_scheme?(url)
@@ -128,10 +191,21 @@ module Settings
     def pref(key) = (@prefs || {})[key]
 
     def save_pref(key, value)
-      (@prefs ||= {})[key] = value
-      File.write(@prefs_path, JSON.pretty_generate(@prefs)) if @prefs_path
+      save_preferences(key => value)
     rescue SystemCallError
       nil
+    end
+
+    def save_preferences(values)
+      next_prefs = (@prefs || {}).merge(values)
+      if @prefs_path
+        temporary = "#{@prefs_path}.tmp"
+        File.write(temporary, JSON.pretty_generate(next_prefs), encoding: "UTF-8")
+        File.rename(temporary, @prefs_path)
+      end
+      @prefs = next_prefs
+    ensure
+      File.delete(temporary) if temporary && File.exist?(temporary)
     end
 
     # ---------------------------------------------------------- permissions.json
