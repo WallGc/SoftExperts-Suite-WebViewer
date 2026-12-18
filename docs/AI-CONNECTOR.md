@@ -62,6 +62,10 @@ Toda resposta de ferramenta contém `ok` e `session`; falhas incluem `error.code
 | `SERVER_UNAVAILABLE` | Informar falha de rede/VPN/servidor |
 | `WEBVIEWER_UNAVAILABLE` | Abrir o WebViewer e conferir a integração |
 | `CONNECTOR_DISABLED` | Usuário precisa reconectar nas configurações |
+| `OCR_REQUIRED` | O PDF foi aberto, mas não tem texto pesquisável; usar OCR ou selecionar outro anexo |
+| `READER_NOT_READY` | Consultar a etapa informada e os registros `IA-LEITOR`; não é um pedido de novo login |
+
+Documentos com vários arquivos usam o seletor do próprio SE Suite. `listar_arquivos` consulta os metadados sem converter todos os anexos; `ler_arquivo` abre somente o índice escolhido. O índice zero pode ser um anexo: escolha o documento principal pelo nome e formato. PDFs abertos pelo visualizador HTML5 seguem o formulário e o serviço de leitura do servidor, preservando as permissões recebidas. Nenhum JavaScript dessas páginas é executado pelo motor.
 
 O processo MCP usa JSON-RPC por STDIO; o motor fica no WebViewer e atende apenas em `127.0.0.1`, com credenciais distintas por aplicativo. Cookies, tokens do SE Suite, argumentos do JNLP e caminhos dos arquivos temporários não são expostos às ferramentas. O instalador local mantém os executáveis do conector fora da extração temporária do OCRAN.
 
@@ -71,6 +75,7 @@ O processo MCP usa JSON-RPC por STDIO; o motor fica no WebViewer e atende apenas
 
 ```
 ruby tools/ai-connector-test.rb
+ruby tools/dc010-reader-test.rb
 ruby tools/suite-compatibility-test.rb
 ruby tools/selftest.rb --background
 python tools/mcp-launcher-smoke.py vendor/SESuiteMCPLauncher.exe

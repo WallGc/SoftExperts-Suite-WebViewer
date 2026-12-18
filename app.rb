@@ -157,7 +157,8 @@ cookies = ->(url) { logger.cookie_header(url) }
 app.ai_engine = DC010::Engine.new(origin: -> { SuiteSite.origin }, cookies: cookies,
   asset_prefix: -> { SuiteSite.compatibility&.dig(:asset_prefix) },
   session_cookies: -> { logger.session_cookie_header(SuiteSite.homepage) },
-  documents: DC010::Documents.new(origin: -> { SuiteSite.origin }, cookies: cookies))
+  documents: DC010::Documents.new(origin: -> { SuiteSite.origin }, cookies: cookies,
+    log: ->(message) { log.line("IA-LEITOR", "--", message) }))
 logger.request_observer = ->(request) { app.ai_engine.observe(request) }
 begin
   ai_bridge = AiBridge::Server.new(engine: app.ai_engine).start

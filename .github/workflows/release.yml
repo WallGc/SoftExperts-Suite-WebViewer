@@ -34,6 +34,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/ai-connector-test.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/dc010-reader-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/session-cookie-test.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/app-paths-test.rb

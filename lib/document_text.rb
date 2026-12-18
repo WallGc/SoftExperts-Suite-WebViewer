@@ -7,6 +7,7 @@ require_relative "reader_archive"
 
 # Text extraction only: macros, formulas, hyperlinks and embedded objects never execute.
 module DocumentText
+  class NeedsOCR < StandardError; end
   LIMIT = 2_000_000
   module_function
 
@@ -31,7 +32,7 @@ module DocumentText
                result << "\n[Página #{index + 1}]\n#{page.text}\n"
                raise "Texto excede o limite de leitura." if result.size > LIMIT
              end
-             raise "PDF sem texto extraível. É necessário reconhecimento de texto (OCR)." if result.gsub(/\[Página \d+\]/, "").strip.empty?
+             raise NeedsOCR, "PDF sem texto extraível. É necessário reconhecimento de texto (OCR)." if result.gsub(/\[Página \d+\]/, "").strip.empty?
              result
            when ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm"
              entries = ReaderArchive.entries(File.binread(path)).to_h { |entry| [entry[:name], entry[:body]] }
