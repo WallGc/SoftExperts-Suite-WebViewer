@@ -11,7 +11,7 @@ require_relative "suite_site"
 module SessionBridge
   EXTENSION_ID = "gapfabopabcfcmchliddpebbgfopfdoc"
   FIREFOX_ID = "sessao-softexpert@sesuite-webviewer.local"
-  EXTENSION_VERSION = "1.9.0"
+  EXTENSION_VERSION = "1.9.2"
   NATIVE_NAME = "com.sesuite.webviewer.session"
   MAX_MESSAGE = 512 * 1024
 
@@ -64,9 +64,7 @@ module SessionBridge
     def initialize(logger) = @logger = logger
 
     def snapshot
-      response = @logger.call("Storage.getCookies")
-      raise Error, "Aguardando conexão com o app." unless response && !response["error"]
-      cookies = response.dig("result", "cookies")
+      cookies = @logger.read_cookies
       raise Error, "Não foi possível ler a sessão do app." unless cookies.is_a?(Array)
       SessionBridge.normalize(cookies.filter_map do |c|
         next unless SuiteSite.configured? && c["domain"].to_s.delete_prefix(".").downcase == SuiteSite.host && !c["partitionKey"] && !c["partitionKeyOpaque"]
@@ -95,7 +93,7 @@ module SessionBridge
         params
       end
       unless changes.empty?
-        response = @logger.call("Storage.setCookies", { cookies: changes })
+        response = @logger.set_cookie_params(changes)
         raise Error, "Não foi possível aplicar a sessão no app." unless response && !response["error"]
       end
       snapshot

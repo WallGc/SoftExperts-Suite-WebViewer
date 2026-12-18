@@ -137,22 +137,36 @@ module DocReader
     end
     write_info(session)
     yield session if block_given?
-    session[:files].each do |item|
-      break if session[:cleaned]
-      next unless item[:pending]
-      begin
-        converted = OfficeConvert.convert(File.join(session[:dir], item[:file]), vars: item[:vars], password: password)
-        item[:render_file] = File.basename(converted)
-        item[:render_ext] = File.extname(converted)
-        log.call("LEITOR", "#{item[:label]} convertido para #{item[:render_ext]}")
-      rescue StandardError => e
-        item[:note] = e.message
-        log.call("LEITOR", "não converteu #{item[:label]}: #{e.message}")
-      ensure
-        item.delete(:pending)
-        write_info(session) unless session[:cleaned]
+    info_lock = Mutex.new
+    # Word e Excel são independentes; uma planilha não segura todos os documentos
+    # do pacote. Cada instância do Office continua atendendo apenas um arquivo por vez.
+    groups = session[:files].select { |item| item[:pending] }.group_by { |item| OfficeConvert::WORD_EXTS.include?(item[:ext]) }
+    groups.values.map do |items|
+      Thread.new do
+        items.each do |item|
+          break if session[:cleaned]
+          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          begin
+            converted = OfficeConvert.convert(File.join(session[:dir], item[:file]), vars: item[:vars], password: password)
+            info_lock.synchronize do
+              item[:render_file] = File.basename(converted)
+              item[:render_ext] = File.extname(converted)
+            end
+            log.call("LEITOR", "#{item[:label]} convertido para #{item[:render_ext]}")
+          rescue StandardError => e
+            info_lock.synchronize { item[:note] = e.message }
+            log.call("LEITOR", "não converteu #{item[:label]}: #{e.message}")
+          ensure
+            elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+            log.call("PERF", "preparo #{item[:label]}: #{(elapsed * 1000).round} ms")
+            info_lock.synchronize do
+              item.delete(:pending)
+              write_info(session) unless session[:cleaned]
+            end
+          end
+        end
       end
-    end
+    end.each(&:value)
     log.call("LEITOR", "pronto: #{session[:title]} (#{session[:files].size} arquivo(s))")
     session
   end

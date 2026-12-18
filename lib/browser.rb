@@ -173,12 +173,13 @@ class BrowserApp
   # Fechar a última janela descarrega o WebView2 (processos do navegador) e mantém só o
   # conector de IA. Os ganchos são definidos pelo app.rb:
   #   keep_in_background: -> bool   before_last_close: -> (navegador ainda aberto)
-  #   on_background: ->             on_restore: -> (antes de recriar o ambiente)
+  #   on_background: ->             on_restore: -> (novo ambiente já criado)
   attr_accessor :keep_in_background, :before_last_close, :on_background, :on_restore
 
   BACKGROUND_CDP_WAIT = 10
 
   def background? = !!@background
+  def will_background? = !@exiting && !!@keep_in_background&.call
 
   # Chamado por MainWindow antes de fechar as views: o navegador ainda responde ao DevTools.
   def window_closing(win)
@@ -195,8 +196,8 @@ class BrowserApp
       @restoring = true
       log("APP", "reabrindo a interface a partir da bandeja")
       @ready = false # o conteúdo espera o DevTools reconectar (log e hook desde o início)
-      @on_restore&.call
       create_environment do
+        @on_restore&.call
         @background = false
         @restoring = false
         new_window(url: SuiteSite.homepage) { |win| open_settings(owner: win.hwnd, section: section) if section }
@@ -337,10 +338,11 @@ class BrowserApp
   end
 
   def window_closed(win)
+    document_action_finished(win)
     @windows.delete(win)
     broadcast
     return unless @windows.empty?
-    if !@exiting && @keep_in_background&.call
+    if will_background?
       enter_background
     else
       log("APP", "última janela fechada, encerrando")
@@ -471,6 +473,35 @@ class BrowserApp
 
   def reader_waiting?(win) = (@reader_waits || {}).value?(win)
 
+  # O Suite pode preparar o pacote por alguns segundos antes de iniciar o download.
+  # Sinaliza a espera já no clique e transfere o indicador para o leitor quando ele abre.
+  def document_action_started(view)
+    win = view.data[:win]
+    document_action_finished(win)
+    entry = { wait_token: reader_wait_start(win), started: Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+    (@document_actions ||= {})[win] = entry
+    Thread.new do
+      sleep 30
+      UI.post { document_action_finished(win) if @document_actions[win].equal?(entry) }
+    end
+  end
+
+  def document_action_finished(win)
+    entry = (@document_actions || {}).delete(win)
+    reader_wait_finish(entry) if entry
+  end
+
+  def reader_action_take(win)
+    entry = (@document_actions || {}).delete(win)
+    if entry
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - entry[:started]
+      log("PERF", "ação do Suite até o início do leitor: #{(elapsed * 1000).round} ms")
+      entry.delete(:wait_token)
+    else
+      reader_wait_start(win)
+    end
+  end
+
   def reader_wait_finish(entry)
     token = entry.delete(:wait_token) or return
     UI.post do
@@ -485,13 +516,16 @@ class BrowserApp
   def handle_protocol(url, view = nil)
     win = view&.data&.dig(:win) || @windows.first
     jnlp = win&.reader_on && @reader_cookies && ExeTrace.jnlp_from(url)
-    return open_external(url) unless jnlp
+    unless jnlp
+      document_action_finished(win)
+      return open_external(url)
+    end
     log("PROTO", "#{url[0, 60]}… -> modo Fast (leitor do app)")
     start_reader(win, view, jnlp, original: -> { open_external(url) })
   end
 
   def start_reader(win, view, jnlp, original: nil)
-    entry = { exe: nil, launch: false, session: nil, original: original, wait_token: reader_wait_start(win) }
+    entry = { exe: nil, launch: false, session: nil, original: original, wait_token: reader_action_take(win) }
     log("LEITOR", "abrindo documento no app (modo leitura): #{jnlp}")
     show = lambda do |session| # abre o painel uma vez (cedo, se houver conversão do Office)
       UI.post do
@@ -701,6 +735,7 @@ class BrowserApp
       jnlp = win&.reader_on && @reader_cookies && ExeTrace.jnlp_from(req.filename)
       entry = jnlp ? start_reader(win, view, jnlp) : nil
       req.on_completed do |final, ok|
+        document_action_finished(win) unless entry
         if ok && entry
           ExeTrace.analyze(final, log: trace_log, keep_dir: @trace_dir, info: info, cookies: @trace_cookies) if @trace_exe
           entry[:exe] = final
@@ -730,7 +765,7 @@ class BrowserApp
     end
 
     if win&.reader_on && req.filename.downcase.end_with?(".zip")
-      entry = { wait_token: reader_wait_start(win) }
+      entry = { wait_token: reader_action_take(win) }
       dir = Dir.mktmpdir("sesuite-pacote-")
       req.path = File.join(dir, "pacote.zip")
       req.handled!
@@ -1587,6 +1622,8 @@ class MainWindow
           response = @app.extension_setup.handle(msg)
           UI.post { view.post_json(response) if !view.closed? && view.source == ExtensionSetup::URL }
         end
+      elsif msg.is_a?(Hash) && msg["type"] == "suite_document_action" && Settings.origin_of(view.source) == SuiteSite.origin
+        @app.document_action_started(view)
       elsif msg.is_a?(Hash) && msg["type"] == "leitor" && DocReader.viewer_page?(view.source)
         UI.post { @app.reader_message(msg, view) }
       elsif msg.is_a?(Hash) && msg["type"] == "sesuite_iframe" && view.data[:role] == :left
@@ -1681,6 +1718,7 @@ class MainWindow
     view.zoom = CONTENT_ZOOM if (view.zoom - CONTENT_ZOOM).abs > 0.001
     route_temp(view, view.source, :completed) if view.data[:role] == :temp
     watch_iframes(view)
+    @app.document_action_finished(self) if view.data[:action_popup] && !Settings.blank_or_ignored?(view.source)
     sync_chrome
   end
 
@@ -1694,6 +1732,7 @@ class MainWindow
 
   def on_close_requested(view)
     return if view.closed?
+    @app.document_action_finished(self) if view.data[:action_popup]
     if view.data[:role] == :temp
       @temp_views.delete(view)
       view.close
@@ -1707,6 +1746,7 @@ class MainWindow
   # window.open / target=_blank: cria uma view oculta que hospeda o popup (mantém window.opener)
   # e depois decide: Capture Path -> painel direito da aba de origem; senão -> nova aba.
   def on_new_window(origin, req)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     uri = req.uri
     if Settings.external_scheme?(uri)
       req.handled!
@@ -1719,11 +1759,14 @@ class MainWindow
       win = origin.data[:win] || self
       win.adopt_temp(view, origin)
       complete.call(view)
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      log("PERF", "--", "criação da view do popup: #{(elapsed * 1000).round} ms")
       win.route_temp(view, uri, :initial) if Settings.capture_path?(uri)
     end
   end
 
   def adopt_temp(view, origin)
+    view.data[:action_popup] = true
     view.parent_window = @hwnd
     setup_content_view(view, role: :temp, origin: origin)
     @temp_views << view

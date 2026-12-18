@@ -51,37 +51,36 @@ module OfficeConvert
     app = WORD_EXTS.include?(ext) ? "Word" : "Excel"
     raise "#{app} não está instalado nesta máquina" unless available?(app)
     dst = src.sub(/\.\w+\z/, "") + "-convertido#{out_ext}"
-    return convert_word_cached(src, dst, vars, password) if app == "Word"
-    convert_file(src, dst, vars, password, app)
+    convert_cached(src, dst, vars, password, app, out_ext)
   end
 
-  def convert_word_cached(src, dst, vars, password)
+  def convert_cached(src, dst, vars, password, app, out_ext)
     key = Digest::SHA256.hexdigest(Digest::SHA256.file(src).hexdigest + JSON.generate(vars.sort.to_h) + password.to_s)
     lock = @cache_guard.synchronize { @cache_locks[key] ||= Mutex.new }
     lock.synchronize do
       hit = @cache_guard.synchronize do
-        cached = @cache_root && File.join(@cache_root, "#{key}.pdf")
+        cached = @cache_root && File.join(@cache_root, "#{key}#{out_ext}")
         if cached && File.file?(cached)
           FileUtils.cp(cached, dst)
           true
         end
       end
       return dst if hit
-      convert_file(src, dst, vars, password, "Word")
+      convert_file(src, dst, vars, password, app)
       begin
         @cache_guard.synchronize do
           size = File.size(dst)
           if size <= CACHE_LIMIT
             @cache_root ||= Dir.mktmpdir("sesuite-office-cache-")
             # Cache privado deste processo, com descarte das prévias mais antigas.
-            files = Dir[File.join(@cache_root, "*.pdf")]
+            files = Dir[File.join(@cache_root, "*.*")].select { |file| File.file?(file) }
             total = files.sum { |file| File.size(file) }
             files.sort_by { |file| File.mtime(file) }.each do |file|
               break if total + size <= CACHE_LIMIT
               total -= File.size(file)
               File.delete(file)
             end
-            FileUtils.cp(dst, File.join(@cache_root, "#{key}.pdf"))
+            FileUtils.cp(dst, File.join(@cache_root, "#{key}#{out_ext}"))
           end
         end
       rescue SystemCallError, IOError
@@ -331,10 +330,16 @@ module OfficeConvert
       $app.AutomationSecurity = 3     # macros desligadas
       try {
         $missing = [Type]::Missing
-        # Open(FileName, UpdateLinks, ReadOnly, Format, Password, WriteResPassword, IgnoreReadOnlyRecommended)
-        if ($secret) { $wb = $app.Workbooks.Open($src, 0, $true, $missing, $secret, $secret, $true) }
-        else         { $wb = $app.Workbooks.Open($src, 0, $true, $missing, $missing, $missing, $true) }
-        $wb.SaveAs($dst, 51)    # xlOpenXMLWorkbook (.xlsx)
+        # O Suite também passa uma senha genérica no pacote quando o XLS não tem senha.
+        # Algumas versões do Excel rejeitam esse valor antes de abrir a planilha.
+        # Usa strings vazias explícitas para nunca mostrar um diálogo de senha oculto.
+        try { $wb = $app.Workbooks.Open($src, 0, $true, $missing, $secret, $secret, $true) }
+        catch {
+          if (-not $secret) { throw }
+          $wb = $app.Workbooks.Open($src, 0, $true, $missing, '', '', $true)
+        }
+        # Só a cópia para visualização fica sem senha; o XLS original nunca é salvo.
+        $wb.SaveAs($dst, 51, '', '')    # xlOpenXMLWorkbook (.xlsx)
       } finally {
         if ($wb) { try { $wb.Close($false) } catch {} }
         try { $app.AutomationSecurity = 2; $app.DisplayAlerts = $true } catch {}

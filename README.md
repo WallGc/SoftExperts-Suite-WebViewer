@@ -84,15 +84,17 @@ preservando margens, cabeçalhos e paginação. Sem Word, DOCX usa o leitor HTML
 DOC e exportação para PDF exigem Word; XLS exige Excel. A conversão não abre console.
 Planilhas mantêm abas, formatos numéricos, mesclagens, larguras, alturas e estilos das células.
 
-Durante o download e o preparo de arquivos no FAST, a mensagem **Aguarde.....** e um
-indicador de carregamento aparecem na barra de abas. O aviso some ao concluir ou em caso de erro.
+Desde o clique em abrir/imprimir, a mensagem **Aguarde.....** e um indicador de carregamento
+aparecem na barra de abas, inclusive durante a preparação do pacote no servidor.
 
 A conversão Word atualiza apenas os campos DOCVARIABLE necessários do Suite e evita
-recalcular a paginação duas vezes. Prévias idênticas são reutilizadas em um cache privado
-do processo (até 256 MB), invalidado por alterações do arquivo, variáveis ou senha e
-removido ao encerrar o aplicativo. O Word e o Excel usados na conversão ficam ligados, ocultos, por
-até 5 minutos entre documentos, para os próximos abrirem em menos de um segundo. Enquanto o Word
-liga, um DOCX já aparece em uma prévia rápida, trocada pela versão paginada. O download sempre usa os bytes originais, sem conversão.
+recalcular a paginação duas vezes. Prévias idênticas de Word e Excel são reutilizadas em um cache
+privado em disco (até 256 MB), invalidado por alterações do arquivo, variáveis ou senha e
+removido ao encerrar o aplicativo. Word e Excel atendem seus arquivos em paralelo e ficam ocultos
+por até 5 minutos de inatividade, sendo encerrados ao entrar na bandeja. Eles são iniciados apenas
+quando necessários: o custo de mantê-los prontos foi avaliado em [1.9.1](docs/releases/v1.9.1.md).
+O leitor aguarda o PDF paginado pelo Word, evitando mostrar margens provisórias incorretas.
+O download sempre usa os bytes originais, sem conversão.
 
 Pacotes ZIP com um só documento mostram o documento, sem o nome do ZIP. Os demais mostram uma lista de arquivos, omitindo os auxiliares INI e EXP. Escolha um item e use **Baixar**
 para salvar esse original sem ZIP, quando o Suite permitir download. **Exportar**, ao lado de

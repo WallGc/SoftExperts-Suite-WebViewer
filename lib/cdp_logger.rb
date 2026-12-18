@@ -136,6 +136,7 @@ class CdpLogger
   # (os cookies já foram copiados por #snapshot_cookies com o navegador ainda aberto).
   # Não espera a thread: ela pode estar aguardando a porta DevTools ou um reconectar.
   def pause
+    @offline_mode = true
     @stopping = true
     (@ws&.close rescue nil)
     @thread&.kill
@@ -144,6 +145,8 @@ class CdpLogger
 
   # Interface reaberta: reconecta ao novo processo do navegador e avisa on_ready de novo.
   def resume
+    @restoring_cookies = true
+    @offline_mode = false
     @stopping = false
     @ready_fired = false
     reset_sessions
@@ -152,10 +155,57 @@ class CdpLogger
 
   # Cópia em memória dos cookies, usada enquanto o navegador não está aberto.
   def snapshot_cookies
-    cookies = call("Storage.getCookies")&.dig("result", "cookies")
-    @offline_cookies = cookies if cookies.is_a?(Array)
+    cookies = read_cookies
+    cookie_lock.synchronize { @offline_cookies = cookies } if cookies.is_a?(Array)
   rescue StandardError
     nil
+  end
+
+  # A cópia fica apenas em RAM e mantém a validade original. Recriar o WebView2 apaga
+  # cookies de sessão; devolve-os antes de liberar a navegação da primeira aba.
+  def restore_cookies
+    return true unless @restoring_cookies
+    cookie_lock.synchronize do
+      cookies = Array(@offline_cookies).reject { |c| c["expires"].to_f.positive? && c["expires"].to_f <= Time.now.to_f }
+      params = cookies.map { |c| cookie_params(c) } + Array(@offline_changes)
+      response = params.empty? ? { "result" => {} } : call("Storage.setCookies", { cookies: params })
+      return false unless response && !response["error"]
+      @restoring_cookies = false
+      @offline_changes = nil
+      @offline_cookies = nil
+    end
+    true
+  end
+
+  # A extensão e o motor usam o mesmo estado mesmo sem processos do navegador.
+  def read_cookies
+    cookie_lock.synchronize do
+      return @offline_cookies&.map(&:dup) if @offline_mode || @restoring_cookies
+    end
+    call("Storage.getCookies")&.dig("result", "cookies")
+  end
+
+  def set_cookie_params(params)
+    cookie_lock.synchronize do
+      if @offline_mode || @restoring_cookies
+        return nil unless @offline_cookies
+        params.each do |param|
+          c = param.transform_keys(&:to_s)
+          uri = URI(c["url"]) if c["url"]
+          c["domain"] ||= uri&.host
+          c["path"] ||= "/"
+          key = ->(item) { item.values_at("name", "domain", "path") }
+          @offline_cookies.reject! { |old| key.call(old) == key.call(c) }
+          unless c["expires"].to_f.positive? && c["expires"].to_f <= Time.now.to_f
+            c["session"] = !c.key?("expires")
+            @offline_cookies << c.reject { |k, _| k == "url" }
+          end
+        end
+        (@offline_changes ||= []).concat(params)
+        return { "result" => {} }
+      end
+    end
+    call("Storage.setCookies", { cookies: params })
   end
 
   # para testes: derruba a conexão como se ela tivesse corrompido
@@ -228,9 +278,18 @@ class CdpLogger
 
   private
 
+  def cookie_lock = (@cookie_lock ||= Mutex.new)
+
+  def cookie_params(cookie)
+    fields = %w[name value domain path secure httpOnly sameSite priority partitionKey sourceScheme sourcePort]
+    cookie.slice(*fields).tap do |params|
+      params["expires"] = cookie["expires"] if !cookie["session"] && cookie["expires"].to_f.positive?
+    end
+  end
+
   # Cookies do navegador; com ele fechado (segundo plano), a cópia feita em #pause.
   def cookie_list
-    live = call("Storage.getCookies")&.dig("result", "cookies")
+    live = read_cookies
     live.is_a?(Array) ? live : @offline_cookies
   end
 
@@ -240,7 +299,6 @@ class CdpLogger
     url = wait_for_browser_ws
     uri = URI(url)
     @ws = WsClient.new(uri.host, uri.port, uri.path)
-    @offline_cookies = nil # o navegador voltou: a cópia em memória não é mais necessária
     @log.line("CDP", "--", "conectado ao DevTools (porta #{@port})")
 
     send_cmd(nil, "Target.setDiscoverTargets", discover: true)

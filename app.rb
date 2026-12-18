@@ -146,8 +146,12 @@ start_bridge = lambda do
 end
 app.on_site_configured = start_bridge
 logger = CdpLogger.new(port: port, log: log, hook_js: hook_js, on_ready: lambda {
-  start_bridge.call
-  UI.post { app.mark_ready }
+  Thread.new do
+    restored = 10.times.any? { logger.restore_cookies || (sleep 0.15; false) }
+    log.line("SESSAO", "--", "não foi possível restaurar a sessão da bandeja") unless restored
+    start_bridge.call
+    UI.post { app.mark_ready }
+  end
 })
 cookies = ->(url) { logger.cookie_header(url) }
 app.ai_engine = DC010::Engine.new(origin: -> { SuiteSite.origin }, cookies: cookies,
@@ -168,7 +172,7 @@ end
 tray = nil
 app.keep_in_background = -> { !!ai_bridge && !!tray && Settings.pref("segundo_plano") != false }
 app.before_last_close = lambda do
-  save_cookies.call # o login sobrevive ao navegador ser descarregado
+  save_cookies.call unless app.will_background?
   logger.snapshot_cookies
 end
 app.on_background = lambda do

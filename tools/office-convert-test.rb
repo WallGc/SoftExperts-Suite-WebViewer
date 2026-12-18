@@ -51,6 +51,35 @@ class OfficeConvertTest < Minitest::Test
     end
   end
 
+  def test_excel_handles_suite_package_password_and_real_workbook_password_separately
+    skip "Excel não instalado" unless OfficeConvert.available?("Excel")
+    Dir.mktmpdir("sesuite-xls-password-") do |dir|
+      source = File.join(dir, "planilha.xls")
+      FileUtils.cp(File.expand_path("fixtures/teste.xls", __dir__), source)
+      original = File.binread(source)
+      output = OfficeConvert.convert(source, password: "metadata-from-the-suite-package-which-is-not-a-workbook-password")
+      assert File.binread(output).start_with?("PK")
+      assert_equal original, File.binread(source)
+      protected_source = File.join(dir, "protegida.xls")
+      script = <<~'PS'
+        $ErrorActionPreference = 'Stop'
+        $x = New-Object -ComObject Excel.Application
+        $x.Visible = $false; $x.DisplayAlerts = $false; $x.AutomationSecurity = 3
+        try {
+          $wb = $x.Workbooks.Open($env:T_SRC, 0, $true)
+          $wb.SaveAs($env:T_DST, 56, 'se-test-123', '')
+          $wb.Close($false)
+        } finally { $x.Quit() }
+      PS
+      code = HiddenProcess.start("powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand",
+        [script.encode("UTF-16LE")].pack("m0"), env: { "T_SRC" => OfficeConvert.win(source), "T_DST" => OfficeConvert.win(protected_source) }, wait: true, timeout: 45)
+      assert_equal 0, code
+      output = OfficeConvert.convert(protected_source, password: "se-test-123")
+      assert File.binread(output).start_with?("PK")
+      assert_raises(RuntimeError) { OfficeConvert.convert(protected_source, password: "incorrect") }
+    end
+  end
+
   def test_worker_is_reused_and_recovers_after_failures
     skip "Word não instalado" unless OfficeConvert.available?("Word")
     Dir.mktmpdir("office-ação-") do |dir|

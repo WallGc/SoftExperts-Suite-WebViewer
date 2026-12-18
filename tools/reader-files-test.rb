@@ -94,6 +94,34 @@ class ReaderFilesTest < Minitest::Test
     assert_raises(RuntimeError) { ReaderArchive.entries(bytes[0...-15]) }
   end
 
+  def test_word_and_excel_in_a_package_prepare_independently
+    original_converter = OfficeConvert.method(:convert)
+    entered, release = Queue.new, Queue.new
+    OfficeConvert.define_singleton_method(:convert) do |source, **|
+      entered << File.extname(source)
+      raise "conversões não iniciaram em paralelo" unless release.pop(timeout: 3)
+      source.sub(/\.[^.]+\z/, "-convertido#{File.extname(source) == '.xls' ? '.xlsx' : '.pdf'}").tap { |path| File.binwrite(path, "converted") }
+    end
+    Dir.mktmpdir do |dir|
+      session = { id: "test", dir: dir, title: "Pacote", selected: 0 }
+      preparer = Thread.new { DocReader.populate(session, zip({ "a.doc" => "word", "b.xls" => "excel" }), name: "pacote.zip", ext: ".zip", log: ->(*) {}) }
+      begin
+        assert_equal %w[.doc .xls], [entered.pop(timeout: 2), entered.pop(timeout: 2)].compact.sort
+      ensure
+        2.times { release << true }
+        preparer.value
+      end
+      assert_equal %w[.pdf .xlsx], session[:files].map { |item| item[:render_ext] }.sort
+      info = JSON.parse(File.read(File.join(dir, "info.json"), encoding: "UTF-8"))
+      assert_equal 2, info["files"].size
+      refute info["files"].any? { |item| item["pending"] }
+      assert_equal "word", File.binread(File.join(dir, session[:files][0][:file]))
+      assert_equal "excel", File.binread(File.join(dir, session[:files][1][:file]))
+    end
+  ensure
+    OfficeConvert.define_singleton_method(:convert, original_converter)
+  end
+
   def test_direct_office_document_is_kept_as_one_file_instead_of_unpacking_its_xml
     Dir.mktmpdir do |dir|
       bytes = zip({ "word/document.xml" => '<document><p>conteudo</p></document>', "docProps/core.xml" => '<core/>' })

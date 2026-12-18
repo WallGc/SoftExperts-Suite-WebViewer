@@ -261,6 +261,8 @@ runner = Thread.new do
     check.("configuracao inicial rejeita URL invalida", !SuiteSite.configured? && !File.file?(File.join(tmp, SuiteSite::FILE_NAME)))
     on_ui { setup_tab.left.execute_script("document.getElementById('url').value = #{JSON.generate("#{BASE}/softexpert/login?page=home")}; document.getElementById('setup').requestSubmit()") }
     check.("configuracao inicial salva link normalizado localmente", !!wait_until(5) { SuiteSite.base_url == "#{BASE}/softexpert" && File.file?(File.join(tmp, SuiteSite::FILE_NAME)) })
+    # Aguarda o redirecionamento assíncrono do setup antes da navegação do cenário.
+    wait_until(10) { setup_tab.left.source == SuiteSite.homepage && !setup_tab.left.data[:loading] }
     on_ui { win.navigate_current("#{BASE}/home") }
     tab1 = wait_until(15) { t = win.tabs.first; t if t&.left && !t.left.data[:loading] && t.left.source.end_with?("/home") }
     check.("aba inicial carregou #{BASE}/home", !tab1.nil?, on_ui { win.tabs.first&.left&.source })
@@ -365,9 +367,12 @@ runner = Thread.new do
     Win32.call(:PostMessageW, win.hwnd, 0x001F, 0, 0)
     check.("menu suspenso nativo abre e fecha sem travar", (on_ui(5) { true } rescue false))
 
+    on_ui { tab1.left.execute_script("var actionButton = document.createElement('button'); actionButton.textContent = 'Abrir dados'; document.body.appendChild(actionButton); actionButton.click()") }
+    check.("Abrir dados: Aguarde aparece antes de o servidor responder", wait_until(5) { app.reader_waiting?(win) })
     on_ui { tab1.left.execute_script("window.open('/capture/doc.html', 'cap')") }
     ok = wait_until(10) { tab1.right && tab1.right.source.include?("/capture/doc.html") }
     check.("popup para Capture Path abre no painel direito (split)", !!ok, on_ui { [tab1.right&.source, win.tabs.size] })
+    check.("Abrir dados: Aguarde encerra quando o painel termina de carregar", wait_until(5) { !app.reader_waiting?(win) })
 
     on_ui { tab1.left.execute_script("var w = window.open('/blank.php', 'stealth_1'); setTimeout(() => { w.location = '/other.html' }, 300)") }
     tab2 = wait_until(10) { win.tabs.find { |t| t != tab1 && t.left&.source.to_s.include?("/other.html") } }
@@ -798,7 +803,7 @@ runner = Thread.new do
       eval_in.(chrome, "document.getElementById('mode-btn').click()")
 check.("clicar de novo volta para 'Fast'", wait_until(5) { app.reader_on } && poll.() { mode_text.() == "Fast" }, mode_text.())
 
-# ---- .docx enquanto o Word liga: prévia HTML imediata, trocada pelo PDF
+# ---- .docx enquanto o Word liga: aguarda sem mostrar paginação provisória incorreta
 begin
   on_ui { win.close_split(tab1) }
   stubbed_target = OfficeConvert.method(:target_ext)
@@ -816,12 +821,20 @@ begin
   preview_view = wait_until(10) { tab1.right if tab1.right && DocReader.viewer_page?(tab1.right.source) }
   preview_state = -> { eval_in.(preview_view, "JSON.stringify([document.getElementById('kind').textContent, !!document.querySelector('section.docx'), !!document.querySelector('iframe.pdf')])").to_s }
   shown = false
-  60.times { break if (shown = preview_state.() == '["DOCX · prévia",true,false]'); sleep 0.1 }
-  check.("DOCX: prévia aparece antes de a conversão terminar", shown, preview_state.())
+  60.times do
+    shown = preview_state.() == '["DOCX",false,false]' && eval_in.(preview_view, "document.getElementById('status')?.textContent.includes('Aguarde')")
+    break if shown
+    sleep 0.1
+  end
+  check.("DOCX: aguarda o Word sem mostrar margens provisórias incorretas", shown, preview_state.())
+  eval_in.(preview_view, "window.loadingProbe = { element: document.querySelector('#status .spinner'), transform: getComputedStyle(document.querySelector('#status .spinner')).transform }")
+  sleep 0.55 # atravessa várias consultas de info.json e parte de uma volta da animação
+  rotating = eval_in.(preview_view, "window.loadingProbe.element === document.querySelector('#status .spinner') && window.loadingProbe.transform !== getComputedStyle(window.loadingProbe.element).transform")
+  check.("loading: gira continuamente entre consultas sem recriar o indicador", rotating)
   release = true
   swapped = false
   60.times { break if (swapped = preview_state.() == '["DOCX",false,true]'); sleep 0.1 }
-  check.("DOCX: prévia é trocada pelo PDF do Word", swapped, preview_state.())
+  check.("DOCX: exibe diretamente o PDF paginado pelo Word", swapped, preview_state.())
 ensure
   release = true
   OfficeConvert.define_singleton_method(:target_ext, stubbed_target)
@@ -979,6 +992,26 @@ t4 = wait_until(15) { win.tabs.find { |t| t.left&.source.to_s.include?("depois-d
 check.("logger caiu e reconectou: página nova abre normalmente (não fica pausada)",
        t4 && wait_until(8) { t4.title == "Segunda" }, on_ui { t4&.title })
 sleep 1
+
+    # O navegador realmente termina na bandeja; cookies de sessão ficam apenas na RAM.
+    $cdp.call("Storage.setCookies", { cookies: [{ name: "tray-session", value: "initial", url: BASE, httpOnly: true }] })
+    app.keep_in_background = -> { true }
+    app.before_last_close = -> { $cdp.snapshot_cookies }
+    app.on_background = -> { $cdp.pause }
+    app.on_restore = -> { $cdp.resume }
+    on_ui { app.windows.dup.each(&:close_window) }
+    check.("bandeja: fecha o navegador e mantém os cookies em memória", app.background? && $cdp.read_cookies.any? { |c| c["name"] == "tray-session" && c["value"] == "initial" })
+    $cdp.set_cookie_params([{ name: "tray-session", value: "renewed-offline", url: BASE, path: "/", httpOnly: true }])
+    sleep 2
+    on_ui { app.restore }
+    restored_win = wait_until(20) { w = app.windows.first; w if w&.tabs&.first&.left && !w.tabs.first.left.data[:loading] }
+    restored = $cdp.call("Storage.getCookies")&.dig("result", "cookies")&.find { |c| c["name"] == "tray-session" }
+    check.("bandeja: restaura a sessão renovada antes de carregar a GUI", restored_win && restored && restored["value"] == "renewed-offline" && restored["session"] && restored["httpOnly"], restored && restored.slice("session", "httpOnly"))
+    on_ui { app.windows.dup.each(&:close_window); app.restore }
+    immediate = wait_until(20) { w = app.windows.first; w if w&.tabs&.first&.left && !w.tabs.first.left.data[:loading] }
+    restored = $cdp.call("Storage.getCookies")&.dig("result", "cookies")&.find { |c| c["name"] == "tray-session" }
+    check.("bandeja: fechar e reabrir imediatamente também preserva a sessão", immediate && restored && restored["value"] == "renewed-offline")
+    app.keep_in_background = -> { false }
   rescue Exception => e
     check.("execução do teste", false, "#{e.class}: #{e.message} @ #{e.backtrace&.first}")
   ensure
@@ -998,7 +1031,7 @@ end
 # Igual ao app.rb: logger DevTools conectado antes da primeira janela (pausa cada alvo novo
 # até o logger liberar — o teste confirma que isso não trava popups).
 cdp = CdpLogger.new(port: port, log: log, hook_js: File.read(File.join(ROOT, "lib/hook.js"), encoding: "UTF-8"),
-                    on_ready: -> { UI.post { app.mark_ready } })
+                    on_ready: -> { Thread.new { cdp.restore_cookies; UI.post { app.mark_ready } } })
 $cdp = cdp
 app.start(File.join(ROOT, "vendor", "WebView2Loader.dll"), File.join(tmp, "data")) do
   cdp.start
