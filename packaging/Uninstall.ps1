@@ -5,7 +5,7 @@ try {
     $installation = Get-Installation $InstallRoot
     if ($Interactive) {
         Add-Type -AssemblyName System.Windows.Forms
-        if ([Windows.Forms.MessageBox]::Show('Remover o aplicativo? Configuracoes, sessoes e logs serao mantidos. Feche o aplicativo antes de continuar.', $script:AppName, 'YesNo', 'Question') -ne 'Yes') { exit 0 }
+        if ([Windows.Forms.MessageBox]::Show('Remover o aplicativo? Configuracoes, sessoes e logs serao mantidos. Antes de continuar, encerre o aplicativo em Sair, no menu do icone da bandeja.', $script:AppName, 'YesNo', 'Question') -ne 'Yes') { exit 0 }
     }
     $lock = Enter-InstallLock $InstallRoot
     # Verifica todos os executaveis antes de remover qualquer arquivo da versao.
@@ -14,7 +14,7 @@ try {
         if (Test-Path -LiteralPath $path) {
             foreach ($file in (Get-ChildItem -LiteralPath $path -Recurse -File -Filter '*.exe')) {
                 try { $handle = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $handle.Dispose() }
-                catch { throw 'Feche todas as janelas do aplicativo e tente novamente.' }
+                catch { throw 'Encerre o aplicativo em Sair, no menu do icone da bandeja, e tente novamente.' }
             }
         }
     }

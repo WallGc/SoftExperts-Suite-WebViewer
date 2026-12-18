@@ -32,6 +32,8 @@ OfficeConvert.define_singleton_method(:target_ext) { |ext| ext == ".docx" ? nil 
 
 # ------------------------------------------------------------ servidor HTTP de teste
 PAGES = {
+  "/softexpert/login" => '<title>SE Suite</title><script>window.SE={Data:{systemInfo:{"systemVersion":"3.0.0.203"}}};</script>',
+  "/unsupported/login" => '<title>SE Suite</title><script>window.SE={Data:{systemInfo:{"systemVersion":"3.1.0"}}};</script>',
   "/home" => "<title>Home</title><h1>home</h1><iframe src='/frame'></iframe>",
   "/frame" => "<title>frame</title>frame",
   "/capture/doc.html" => "<title>Doc capturado</title>doc",
@@ -392,7 +394,10 @@ runner = Thread.new do
     check.(".exe baixado sozinho em %TEMP%\\urigeneric_* e executado",
            exe && exe.include?("urigeneric_") && File.read(exe) == "MZ-falso-nao-executavel", launched.inspect)
     copies = nil
-    10.times { copies = Dir[File.join(tmp, "logs", "urigeneric", "*")]; break if copies.size >= 2; sleep 0.5 }
+    wait_until(15) do
+      copies = Dir[File.join(tmp, "logs", "urigeneric", "*")]
+      copies.any? { |f| f.end_with?("$.exe") } && copies.any? { |f| f.end_with?("teste.jnlp") }
+    end
     check.("rastreio: cópia do .exe e do .jnlp guardadas em logs/urigeneric",
            copies.any? { |f| f.end_with?("$.exe") } && copies.any? { |f| f.end_with?("teste.jnlp") }, copies.inspect)
 
@@ -462,6 +467,23 @@ runner = Thread.new do
       response
     end
     app.extension_setup = fake_setup
+    ai_calls = Queue.new
+    fake_ai_setup = Object.new
+    fake_ai_setup.define_singleton_method(:handle) do |message|
+      ai_calls << message["action"]
+      { clients: [{ id: "claude", configured: true, connected: false }, { id: "chatgpt", configured: false, connected: false }],
+        session: { state: "not_checked", message: "Sessão ainda não verificada." } }
+    end
+    fake_ai_engine = Object.new
+    fake_ai_engine.define_singleton_method(:call) do |tool, arguments|
+      ai_calls << tool
+      if tool == "verificar_sessao"
+        { ok: false, session: { state: "expired", message: "A sessão expirou. Entre novamente no WebViewer." }, error: { code: "SESSION_EXPIRED", message: "A sessão expirou. Entre novamente no WebViewer." } }
+      else
+        { ok: true, session: { state: "active", message: "Sessão confirmada pelo SE Suite." }, data: { documentos: [{ document_ref: "a" * 32, identificador: "DOC-001", titulo: "Teste seguro", revisao: "01", autor: "Autor" }], proximo_offset: nil } }
+      end
+    end
+    app.ai_setup, app.ai_engine = fake_ai_setup, fake_ai_engine
     on_ui { win.run_command([:settings, "extensao"]) }
     settings_view = wait_until(10) { v = app.settings_window&.view; v if v && v.source.start_with?(SettingsWindow::URL) }
     page_ready = false
@@ -485,16 +507,48 @@ runner = Thread.new do
       check.("extensão: preparação mostra passos e caminho para concluir no navegador", guide_ready && !attempts.empty?)
       address = eval_in.(settings_view, "document.querySelector('nav a[data-section=geral]').click(); document.getElementById('site-url').value")
       check.("configurações: seção Geral mostra o endereço salvo", address == "#{BASE}/softexpert", address.inspect)
+      eval_in.(settings_view, "document.getElementById('site-url').value = #{JSON.generate("#{BASE}/unsupported")}; document.getElementById('site-form').requestSubmit()")
+      rejected = false
+      40.times do
+        rejected = eval_in.(settings_view, "!document.getElementById('site-save').disabled && document.getElementById('site-msg').textContent.includes('somente à versão 3.0.x')")
+        break if rejected
+        sleep 0.1
+      end
+      check.("configurações: servidor fora da versão 3.0.x é bloqueado sem substituir endereço", rejected && SuiteSite.base_url == "#{BASE}/softexpert")
+      eval_in.(settings_view, "document.getElementById('site-url').value = #{JSON.generate("#{BASE}/softexpert")}")
       eval_in.(settings_view, "document.querySelector('nav a[data-section=atalhos]').click()")
       navigation_ui = eval_in.(settings_view, "document.querySelectorAll('#shortcut-rows .shortcut-row').length === 7 && !document.getElementById('atalhos').hidden && document.getElementById('capture-paths').value.includes('/capture/')")
       check.("configurações: sete atalhos editáveis e listas dos dois splits", navigation_ui)
       eval_in.(settings_view, "document.getElementById('secondary-paths').value = '/secondary-test'; document.getElementById('navigation-form').requestSubmit()")
       check.("configurações: formulário salva regras de split em uso", wait_until(5) { Settings.secondary_paths == ['/secondary-test'] })
       Settings.save_pref("secondary_paths", [])
+      eval_in.(tab1.left, "window.chrome.webview.postMessage({type:'ai',action:'connect',client:'chatgpt'})")
+      sleep 0.1
+      check.("IA: página do site não pode instalar conector", ai_calls.empty?)
+      eval_in.(settings_view, "document.querySelector('nav a[data-section=ia]').click()")
+      wait_script = lambda do |script|
+        value = nil
+        40.times do
+          value = eval_in.(settings_view, script)
+          break if value
+          sleep 0.1
+        end
+        value
+      end
+      ai_ready = wait_script.("!document.getElementById('ia').hidden && document.getElementById('ai-clients').textContent.includes('aguardando o aplicativo')")
+      check.("IA: integração configurada aguarda comunicação real antes de mostrar conectada", !!ai_ready,
+        eval_in.(settings_view, "JSON.stringify({msg:document.getElementById('ai-msg').textContent,clients:document.getElementById('ai-clients').textContent})"))
+      eval_in.(settings_view, "document.getElementById('ai-test').click()")
+      ai_expired = wait_script.("document.getElementById('ai-session').textContent.includes('sessão expirou') && !document.getElementById('ai-test').disabled")
+      check.("IA: teste de sessão orienta login sem travar interface", !!ai_expired, eval_in.(settings_view, "document.getElementById('ai-session').textContent"))
+      eval_in.(settings_view, "document.getElementById('ai-title').value = 'seguro'; document.getElementById('ai-search-form').requestSubmit()")
+      ai_results = wait_script.("document.getElementById('ai-results').textContent.includes('DOC-001') && document.getElementById('ai-results').textContent.includes('Teste seguro')")
+      check.("IA: pesquisa manual usa motor de fundo e mostra documento com revisão", !!ai_results, eval_in.(settings_view, "document.getElementById('ai-search-msg').textContent"))
       on_ui { app.settings_window.close }
       check.("configurações: janela fecha sem afetar as abas", !!wait_until(5) { app.settings_window.nil? && win.tabs.include?(tab1) })
     end
     app.extension_setup = original_setup
+    app.ai_setup = app.ai_engine = nil
     choose_open = lambda do |view, button_id, choice|
       on_ui { view.data[:win].sync_chrome }
       30.times do
@@ -743,6 +797,38 @@ runner = Thread.new do
              wait_until(5) { externals.include?(proto) } && on_ui { tab1.right.nil? }, externals.last)
       eval_in.(chrome, "document.getElementById('mode-btn').click()")
 check.("clicar de novo volta para 'Fast'", wait_until(5) { app.reader_on } && poll.() { mode_text.() == "Fast" }, mode_text.())
+
+# ---- .docx enquanto o Word liga: prévia HTML imediata, trocada pelo PDF
+begin
+  on_ui { win.close_split(tab1) }
+  stubbed_target = OfficeConvert.method(:target_ext)
+  real_convert = OfficeConvert.method(:convert)
+  real_available = OfficeConvert.method(:available?)
+  OfficeConvert.define_singleton_method(:target_ext) { |ext| ext == ".docx" ? ".pdf" : stubbed_target.call(ext) }
+  OfficeConvert.define_singleton_method(:available?) { |_| true }
+  release = false
+  OfficeConvert.define_singleton_method(:convert) do |source, **|
+    150.times { release ? break : sleep(0.1) }
+    source.sub(/\.docx\z/, "-convertido.pdf").tap { |path| File.binwrite(path, "%PDF-1.4\n%%EOF") }
+  end
+  preview_url = "sesuite-file-net:#{["#{BASE}/doc/leitor-doc"].pack('m0')}"
+  on_ui { tab1.left.execute_script("location.href = #{preview_url.to_json}") }
+  preview_view = wait_until(10) { tab1.right if tab1.right && DocReader.viewer_page?(tab1.right.source) }
+  preview_state = -> { eval_in.(preview_view, "JSON.stringify([document.getElementById('kind').textContent, !!document.querySelector('section.docx'), !!document.querySelector('iframe.pdf')])").to_s }
+  shown = false
+  60.times { break if (shown = preview_state.() == '["DOCX · prévia",true,false]'); sleep 0.1 }
+  check.("DOCX: prévia aparece antes de a conversão terminar", shown, preview_state.())
+  release = true
+  swapped = false
+  60.times { break if (swapped = preview_state.() == '["DOCX",false,true]'); sleep 0.1 }
+  check.("DOCX: prévia é trocada pelo PDF do Word", swapped, preview_state.())
+ensure
+  release = true
+  OfficeConvert.define_singleton_method(:target_ext, stubbed_target)
+  OfficeConvert.define_singleton_method(:convert, real_convert)
+  OfficeConvert.define_singleton_method(:available?, real_available)
+  on_ui { win.close_split(tab1) }
+end
 
 # ---- formatos antigos (.doc/.xls) convertidos pelo Word/Excel da máquina (só se instalados)
 if OfficeConvert.available?("Word") && OfficeConvert.available?("Excel")

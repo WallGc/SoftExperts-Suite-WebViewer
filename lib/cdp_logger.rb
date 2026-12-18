@@ -66,6 +66,7 @@ class LogWriter
 end
 
 class CdpLogger
+  attr_accessor :request_observer
   STATIC_TYPES = %w[Image Stylesheet Font Media Manifest].freeze
   CUSTOM_SCHEME = /\A(urigeneric|seged|softexpert|sesuite-[\w-]+):/i
   SECRET_RE = /((?:\A|[&?"'\s{,])[^=&"'\s{,]*(?:pass|senha|pwd|secret)[^=&"'\s]*["']?\s*[=:]\s*["']?)([^&"'\s,}]*)/i
@@ -131,6 +132,32 @@ class CdpLogger
     @thread&.join(2)
   end
 
+  # Segundo plano: o WebView2 foi descarregado. Desliga a conexão sem tentar reconectar
+  # (os cookies já foram copiados por #snapshot_cookies com o navegador ainda aberto).
+  # Não espera a thread: ela pode estar aguardando a porta DevTools ou um reconectar.
+  def pause
+    @stopping = true
+    (@ws&.close rescue nil)
+    @thread&.kill
+    @ws = nil
+  end
+
+  # Interface reaberta: reconecta ao novo processo do navegador e avisa on_ready de novo.
+  def resume
+    @stopping = false
+    @ready_fired = false
+    reset_sessions
+    start
+  end
+
+  # Cópia em memória dos cookies, usada enquanto o navegador não está aberto.
+  def snapshot_cookies
+    cookies = call("Storage.getCookies")&.dig("result", "cookies")
+    @offline_cookies = cookies if cookies.is_a?(Array)
+  rescue StandardError
+    nil
+  end
+
   # para testes: derruba a conexão como se ela tivesse corrompido
   def simulate_failure! = (@ws&.instance_variable_get(:@sock)&.close rescue nil)
 
@@ -169,8 +196,8 @@ class CdpLogger
   # Cabeçalho Cookie da sessão do app para `url` (usado pelo rastreio do .exe para baixar o .jnlp)
   def cookie_header(url)
     host = URI(url).host.to_s.downcase
-    res = call("Storage.getCookies") or return ""
-    Array(res.dig("result", "cookies")).select do |c|
+    cookies = cookie_list or return ""
+    cookies.select do |c|
       d = c["domain"].to_s.downcase.delete_prefix(".")
       host == d || host.end_with?(".#{d}")
     end.map { |c| "#{c['name']}=#{c['value']}" }.join("; ")
@@ -178,7 +205,34 @@ class CdpLogger
     ""
   end
 
+  # Session source for the background engine. nil means CDP unavailable; an empty
+  # string means the browser positively reported no cookies for this login URL.
+  def session_cookie_header(url)
+    uri = URI(url)
+    cookies = cookie_list
+    return nil unless cookies.is_a?(Array)
+    now = Time.now.to_f
+    cookies.select do |cookie|
+      domain = cookie["domain"].to_s.downcase
+      host = uri.host.to_s.downcase
+      domain_ok = domain.start_with?(".") ? host == domain[1..] || host.end_with?(domain) : host == domain
+      path = cookie["path"].to_s.empty? ? "/" : cookie["path"]
+      request_path = uri.path.empty? ? "/" : uri.path
+      path_ok = request_path == path || request_path.start_with?(path.end_with?("/") ? path : path + "/")
+      expiry = cookie["expires"].to_f
+      domain_ok && path_ok && !cookie["partitionKey"] && (!cookie["secure"] || uri.scheme == "https") && (expiry <= 0 || expiry > now)
+    end.sort_by { |cookie| -cookie["path"].to_s.size }.map { |cookie| "#{cookie['name']}=#{cookie['value']}" }.join("; ")
+  rescue StandardError
+    nil
+  end
+
   private
+
+  # Cookies do navegador; com ele fechado (segundo plano), a cópia feita em #pause.
+  def cookie_list
+    live = call("Storage.getCookies")&.dig("result", "cookies")
+    live.is_a?(Array) ? live : @offline_cookies
+  end
 
   # ------------------------------------------------------------------ conexão
 
@@ -186,6 +240,7 @@ class CdpLogger
     url = wait_for_browser_ws
     uri = URI(url)
     @ws = WsClient.new(uri.host, uri.port, uri.path)
+    @offline_cookies = nil # o navegador voltou: a cópia em memória não é mais necessária
     @log.line("CDP", "--", "conectado ao DevTools (porta #{@port})")
 
     send_cmd(nil, "Target.setDiscoverTargets", discover: true)
@@ -451,6 +506,11 @@ class CdpLogger
 
   def on_request(sid, p)
     req = p["request"]
+    begin
+      @request_observer&.call(req)
+    rescue StandardError
+      nil # An optional background integration must not interrupt browser events.
+    end
     key = [sid, p["requestId"]]
 
     if (redir = p["redirectResponse"])

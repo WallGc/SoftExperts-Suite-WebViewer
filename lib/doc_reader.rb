@@ -48,8 +48,9 @@ module DocReader
   # ------------------------------------------------------------------ preparo (thread de fundo)
 
   # cookies: ->(url) { "a=b; c=d" } (sessão do app). Retorna a sessão (Hash) ou lança DocReader::Error.
-  def prepare(jnlp_url, cookies:, log:)
-    xml = http_get(jnlp_url, cookie: cookies.call(jnlp_url)).body.to_s
+  def prepare(jnlp_url, cookies:, log:, fetch: nil)
+    fetch ||= method(:http_get)
+    xml = fetch.call(jnlp_url, cookie: cookies.call(jnlp_url)).body.to_s
     args = jnlp_args(xml)
     raise Error, ".jnlp sem -arquivo (não é um documento para leitura)" if args["arquivo"].to_s.empty?
 
@@ -58,7 +59,7 @@ module DocReader
       url = args[k].to_s
       next if url.empty? || url == "false"
       Thread.new do
-        res = http_get(url, cookie: cookie_for.call(url))
+        res = fetch.call(url, cookie: cookie_for.call(url))
         log.call("LEITOR", "#{k} avisado (#{res.code})")
       rescue StandardError => e
         log.call("LEITOR", "aviso: #{k} falhou: #{e.message}")
@@ -67,7 +68,7 @@ module DocReader
 
     arquivo = args["arquivo"]
     log.call("LEITOR", "baixando #{arquivo.split('?').first}")
-    body = http_get(arquivo, cookie: cookie_for.call(arquivo)).body.to_s.b
+    body = fetch.call(arquivo, cookie: cookie_for.call(arquivo)).body.to_s.b
     path = arquivo.split("?").first
     if path.downcase.end_with?(".gz") || body.start_with?("\x1f\x8b".b)
       body = Zlib.gunzip(body)
@@ -79,20 +80,14 @@ module DocReader
     vars = {}
     base = arquivo.split("?").first.sub(/\.gz\z/i, "").sub(/\.\w+\z/, "")
     begin
-      exp = http_get("#{base}.exp", cookie: cookie_for.call(arquivo))
+      exp = fetch.call("#{base}.exp", cookie: cookie_for.call(arquivo))
       vars = exp_vars(exp.body.to_s, utf8: args["isutf8"] == "1") if exp.is_a?(Net::HTTPSuccess)
     rescue StandardError
       nil
     end
 
     params = args["paramExe"].to_s.scan(/"([^"]*)"/).flatten
-    doc_id = vars["IDDOCUMENT"] || vars["CDDOCUMENT"] || (params[5] if params[5].to_s.strip.match?(/\A[\w.\/-]+\z/))
-    rev = vars["NMREVISION"] || vars["NRREVISION"]
-    title = vars["NMTITLE"] || vars["NMDOCUMENT"]
-    display = if doc_id && title then "#{doc_id}#{rev ? " (Rev. #{rev})" : ''} - #{title}"
-              elsif doc_id then "Documento #{doc_id}#{rev ? " (Rev. #{rev})" : ''}"
-              else File.basename(path)
-              end
+    display = document_title(vars, params[5]) || File.basename(path)
 
     id = SecureRandom.hex(8)
     dir = File.join(ROOT, id)
@@ -102,11 +97,14 @@ module DocReader
                 download_allowed: download_allowed?(flags), selected: 0,
                 checkin: args["checkin"].to_s.then { |u| u.empty? || u == "false" ? nil : u },
                 temp_cleaner: args["tempCleanerUrl"].to_s.then { |u| u.empty? ? nil : u },
-                cookie_for: cookie_for }
+                cookie_for: cookie_for, fetch: fetch }
     populate(session, body, name: File.basename(path), ext: ext, flags: flags, vars: vars,
              password: params[0], log: log) { |early| yield early if block_given? }
 
     session
+  rescue StandardError
+    FileUtils.rm_rf(dir) if dir
+    raise
   end
 
   # Arquivos de um pacote são expostos individualmente; o download preserva os bytes originais.
@@ -123,6 +121,10 @@ module DocReader
       values = companion ? vars.merge(exp_vars(companion[:body], utf8: companion[:body].dup.force_encoding("UTF-8").valid_encoding?)) : vars
       { name: entry[:name], file: file, ext: extension, label: extension.delete(".").upcase,
         size: entry[:body].bytesize, vars: values.reject { |key, _| key != key.upcase } }
+    end
+    # Pacote de um só documento: o .zip é só a embalagem do Suite, mostra o documento.
+    if ext == ".zip" && documents.size == 1 && session[:title] == name
+      session[:title] = single_document_title(session[:files][0], entries)
     end
     session[:file] = session[:files][0][:file]
     session[:name] = session[:files][0][:name]
@@ -155,6 +157,25 @@ module DocReader
     session
   end
 
+  def document_title(vars, param = nil)
+    doc_id = vars["IDDOCUMENT"] || vars["CDDOCUMENT"] || (param if param.to_s.strip.match?(/\A[\w.\/-]+\z/))
+    return unless doc_id
+    rev = vars["NMREVISION"] || vars["NRREVISION"]
+    title = vars["NMTITLE"] || vars["NMDOCUMENT"]
+    label = "#{doc_id}#{rev ? " (Rev. #{rev})" : ''}"
+    title ? "#{label} - #{title}" : "Documento #{label}"
+  end
+
+  # Identificação do .exp do pacote; sem ela, o nome do arquivo, se não for só um código do Suite.
+  def single_document_title(item, entries)
+    exps = entries.select { |entry| File.extname(entry[:name]).downcase == ".exp" }
+    vars = item[:vars]
+    vars = exp_vars(exps[0][:body], utf8: exps[0][:body].dup.force_encoding("UTF-8").valid_encoding?) if vars.empty? && exps.size == 1
+    name = item[:name].tr("\\", "/").split("/").last
+    coded = name.match?(/\A\h{8}(?:-\h{4}){3}-\h{12}\w*\.\w+\z/)
+    document_title(vars) || vars["NMTITLE"] || (coded ? "Documento #{item[:label]}" : name)
+  end
+
   def write_info(session)
     first = session[:files].first
     data = session[:info].merge(first).merge(file: first[:render_file] || first[:file],
@@ -168,14 +189,14 @@ module DocReader
     session[:files] ? session[:files].fetch(session[:selected] || 0) : session
   end
 
-  def prepare_package(path, name:, log:)
+  def prepare_package(path, name:, log:, ext: ".zip")
     body = File.binread(path)
     id = SecureRandom.hex(8)
     dir = File.join(ROOT, id)
     FileUtils.mkdir_p(dir)
-    session = { id: id, dir: dir, ext: ".zip", title: name, size: body.bytesize,
+    session = { id: id, dir: dir, ext: ext, title: name, size: body.bytesize,
                 download_allowed: true, selected: 0, local_package: true }
-    populate(session, body, name: name, ext: ".zip", log: log) { |early| yield early if block_given? }
+    populate(session, body, name: name, ext: ext, log: log) { |early| yield early if block_given? }
   rescue StandardError
     FileUtils.rm_rf(dir) if dir
     raise
@@ -186,11 +207,12 @@ module DocReader
     return if session.nil? || session[:cleaned]
     session[:cleaned] = true
     Thread.new do
+      fetch = session[:fetch] || method(:http_get)
       if session[:checkin]
         url = "#{session[:checkin]}#{session[:checkin].include?('?') ? '&' : '?'}" \
               "nrsize=#{session[:size]}&nmfilehash=#{session[:sha1]}"
         begin
-          res = http_get(url, cookie: session[:cookie_for].call(url))
+          res = fetch.call(url, cookie: session[:cookie_for].call(url))
           log.call("LEITOR", "checkin feito (#{res.code}) — #{session[:title]}")
         rescue StandardError => e
           log.call("LEITOR", "aviso: checkin falhou: #{e.message}")
@@ -198,7 +220,7 @@ module DocReader
       end
       if session[:temp_cleaner]
         begin
-          http_get(session[:temp_cleaner], cookie: session[:cookie_for].call(session[:temp_cleaner]))
+          fetch.call(session[:temp_cleaner], cookie: session[:cookie_for].call(session[:temp_cleaner]))
         rescue StandardError
           nil
         end

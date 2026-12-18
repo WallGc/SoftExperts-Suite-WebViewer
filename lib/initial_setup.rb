@@ -6,6 +6,7 @@ require_relative "suite_site"
 class InitialSetup
   CLASS_NAME = "SESuiteInitialSetup-#{Process.pid}"
   SAVE_ID, CANCEL_ID, INPUT_ID = 1, 2, 101
+  VERIFY_DONE = Win32::WM_APP + 61
   WS_CHILD_VISIBLE = 0x50000000
   WS_TABSTOP = 0x00010000
   GDI = Fiddle.dlopen("gdi32.dll")
@@ -25,22 +26,24 @@ class InitialSetup
     SelectObject: Win32.fn(GDI, "SelectObject", [Win32::V, Win32::V], Win32::V),
     GetTextMetricsW: Win32.fn(GDI, "GetTextMetricsW", [Win32::V, Win32::V], Win32::I),
     CreateFontW: Win32.fn(GDI, "CreateFontW", [Win32::I] * 13 + [Win32::V], Win32::V),
-    DestroyIcon: Win32.fn(Win32::USER32, "DestroyIcon", [Win32::V], Win32::I)
+    DestroyIcon: Win32.fn(Win32::USER32, "DestroyIcon", [Win32::V], Win32::I),
+    EnableWindow: Win32.fn(Win32::USER32, "EnableWindow", [Win32::V, Win32::I], Win32::I)
   }.freeze
 
   attr_reader :hwnd
 
   def self.run(icon_path:)
-    return true if SuiteSite.configured?
-    new(icon_path: icon_path).show
+    new(icon_path: icon_path, auto_check: SuiteSite.configured?).show
   rescue StandardError => e
     Win32.message_box("Não foi possível abrir a configuração inicial: #{e.message}")
     false
   end
 
-  def initialize(icon_path:)
+  def initialize(icon_path:, auto_check: false)
     @icon_path = icon_path
     @saved = false
+    @auto_check = auto_check
+    @results = Queue.new
     @fonts, @brushes, @controls = [], [], {}
   end
 
@@ -91,7 +94,7 @@ class InitialSetup
     raise "Não foi possível abrir a janela." if @hwnd.zero?
     Win32.title_bar_theme(@hwnd, dark)
     label("Conecte seu SE Suite", 28, 22, 584, 34, font: @heading_font)
-    label("Informe o endereço usado para acessar o SE Suite da sua organização. Ele será salvo somente neste computador.", 28, 66, 584, 44, muted: true)
+    label("Informe o endereço do SE Suite 3.0.x da sua organização. A versão será verificada antes de abrir.", 28, 66, 584, 44, muted: true)
     @input_frame = control("STATIC", "", 28, 151, 584, 36, extended: 0x200)
     label("Endereço web do SE Suite", 28, 124, 584, 22)
     # O EDIT de uma linha alinha no topo; centralizamos sua linha dentro da borda.
@@ -99,14 +102,17 @@ class InitialSetup
     input_y = px(151) + (px(36) - line_height) / 2
     @input = control("EDIT", "", 38, input_y / @scale, 564, line_height / @scale,
       id: INPUT_ID, style: WS_TABSTOP | 0x80)
+    Win32.call(:SetWindowTextW, @input, Win32.wstr(SuiteSite.base_url.to_s))
     Win32.call(:SendMessageW, @input, 0x1501, 1, Fiddle::Pointer[Win32.wstr("https://suite.exemplo.com/softexpert")])
     Win32.call(:SendMessageW, @input, 0xD3, 3, 0)
     label("Você pode colar o link da página de login. Não inclua usuário ou senha.", 28, 196, 584, 34, muted: true, font: @small_font)
     @error_label = label(SuiteSite.error.to_s, 28, 233, 584, 40, font: @small_font)
-    control("BUTTON", "Salvar e abrir SE Suite", 28, 286, 244, 36, id: SAVE_ID, style: WS_TABSTOP | 1)
+    @save_button = control("BUTTON", "Verificar e abrir SE Suite", 28, 286, 244, 36, id: SAVE_ID, style: WS_TABSTOP | 1)
     control("BUTTON", "Cancelar", 504, 286, 108, 36, id: CANCEL_ID, style: WS_TABSTOP)
     Win32.call(:ShowWindow, @hwnd, Win32::SW_SHOWNORMAL)
     NATIVE[:SetFocus].call(@input)
+    @form_ready = true
+    submit if @auto_check
     message = Fiddle::Pointer.malloc(48, Fiddle::RUBY_FREE)
     while Win32.call(:GetMessageW, message, 0, 0, 0).positive?
       next unless NATIVE[:IsDialogMessageW].call(@hwnd, message).zero?
@@ -165,18 +171,58 @@ class InitialSetup
   end
 
   def submit
+    return if @checking || @closed
     buffer = Fiddle::Pointer.malloc(8192, Fiddle::RUBY_FREE)
     Win32.call(:SendMessageW, @input, 0xD, 4096, buffer.to_i)
-    SuiteSite.save(Win32.read_wstr(buffer))
-    @saved = true
-    Win32.call(:DestroyWindow, @hwnd)
+    candidate = SuiteSite.normalize(Win32.read_wstr(buffer))
+    @checking = true
+    @status_kind = :checking
+    Win32.call(:SetWindowTextW, @error_label, Win32.wstr("Verificando a versão do SE Suite… Aguarde."))
+    NATIVE[:EnableWindow].call(@save_button, 0)
+    NATIVE[:EnableWindow].call(@input, 0)
+    Thread.new do
+      result = begin
+        SuiteSite.verify(candidate)
+      rescue StandardError
+        SuiteCompatibility.result(candidate, "unavailable", nil)
+      end
+      @results << [candidate, result]
+      Win32.call(:PostMessageW, @hwnd, VERIFY_DONE, 0, 0) unless @closed
+    end
   rescue ArgumentError, SystemCallError => e
+    @status_kind = :error
     Win32.call(:SetWindowTextW, @error_label, Win32.wstr(e.message))
     NATIVE[:SetFocus].call(@input)
   end
 
+  def verification_done
+    return if @closed || @results.empty?
+    candidate, result = @results.pop
+    @checking = false
+    if result[:compatible]
+      SuiteSite.save(candidate, compatibility: result)
+      @saved = true
+      Win32.call(:DestroyWindow, @hwnd)
+    else
+      @status_kind = :error
+      Win32.call(:SetWindowTextW, @error_label, Win32.wstr(result[:message]))
+      NATIVE[:EnableWindow].call(@save_button, 1)
+      NATIVE[:EnableWindow].call(@input, 1)
+      NATIVE[:SetFocus].call(@input)
+    end
+  rescue ArgumentError, SystemCallError => e
+    @checking = false
+    @status_kind = :error
+    Win32.call(:SetWindowTextW, @error_label, Win32.wstr(e.message))
+    NATIVE[:EnableWindow].call(@save_button, 1)
+    NATIVE[:EnableWindow].call(@input, 1)
+  end
+
   def dispatch(hwnd, message, wp, lp)
     case message
+    when VERIFY_DONE
+      verification_done
+      0
     when 0x111
       case wp & 0xFFFF
       when SAVE_ID then submit if (wp >> 16).zero?
@@ -187,10 +233,11 @@ class InitialSetup
       Win32.call(:DestroyWindow, hwnd)
       0
     when 0x2
+      @closed = true
       Win32.call(:PostQuitMessage, 0)
       0
     when 0x138, 0x133, 0x135
-      text_color = lp.to_i == @error_label ? @error_color : @controls.fetch(lp.to_i, @foreground)
+      text_color = lp.to_i == @error_label ? (@status_kind == :checking ? @muted : @error_color) : @controls.fetch(lp.to_i, @foreground)
       input_background = message == 0x133 || lp.to_i == @input_frame
       background = input_background ? @edit_background : @background
       NATIVE[:SetTextColor].call(wp, text_color)

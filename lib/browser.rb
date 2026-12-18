@@ -128,6 +128,7 @@ end
 class BrowserApp
   attr_reader :env, :windows, :chrome_html
   attr_accessor :session_bridge, :extension_setup, :on_site_configured
+  attr_accessor :ai_engine, :ai_bridge, :ai_setup
   attr_reader :settings_window
 
   def logger = @log
@@ -160,11 +161,107 @@ class BrowserApp
 
   # Cria o ambiente WebView2 (inicia o processo do navegador). O bloco roda quando pronto.
   def start(loader_dll, user_data_dir, &on_env)
+    @loader_dll, @user_data_dir = loader_dll, user_data_dir
     WebView2::Environment.create(loader_dll, user_data_dir) do |env|
       @env = env
       log("APP", "WebView2 Runtime #{env.browser_version}")
       on_env&.call
     end
+  end
+
+  # ---------------------------------------------------------- segundo plano (bandeja)
+  # Fechar a última janela descarrega o WebView2 (processos do navegador) e mantém só o
+  # conector de IA. Os ganchos são definidos pelo app.rb:
+  #   keep_in_background: -> bool   before_last_close: -> (navegador ainda aberto)
+  #   on_background: ->             on_restore: -> (antes de recriar o ambiente)
+  attr_accessor :keep_in_background, :before_last_close, :on_background, :on_restore
+
+  BACKGROUND_CDP_WAIT = 10
+
+  def background? = !!@background
+
+  # Chamado por MainWindow antes de fechar as views: o navegador ainda responde ao DevTools.
+  def window_closing(win)
+    return unless @windows == [win]
+    @before_last_close&.call
+  rescue StandardError => e
+    log("APP", "falha ao preparar o fechamento: #{e.message}")
+  end
+
+  # Mostra a interface: traz a janela para frente ou, em segundo plano, recria o WebView2.
+  def restore(section: nil)
+    if @background
+      return if @restoring
+      @restoring = true
+      log("APP", "reabrindo a interface a partir da bandeja")
+      @ready = false # o conteúdo espera o DevTools reconectar (log e hook desde o início)
+      @on_restore&.call
+      create_environment do
+        @background = false
+        @restoring = false
+        new_window(url: SuiteSite.homepage) { |win| open_settings(owner: win.hwnd, section: section) if section }
+        Thread.new do
+          sleep BACKGROUND_CDP_WAIT
+          UI.post { mark_ready unless @ready }
+        end
+      end
+    elsif (win = @windows.last)
+      win.bring_to_front
+      open_settings(owner: win.hwnd, section: section) if section
+    end
+  end
+
+  # Encerra de vez (menu da bandeja ou versão nova assumindo).
+  def exit_app
+    @exiting = true
+    @settings_window&.close
+    if @windows.empty?
+      quit
+    else
+      @windows.dup.each(&:close_window)
+    end
+  end
+
+  def quit
+    @on_quit&.call
+    UI.quit
+  end
+
+  private def enter_background
+    @background = true
+    @settings_window&.close
+    @on_background&.call
+    @env&.release # sem views nem ambiente, os processos do WebView2 terminam
+    @env = nil
+    log("APP", "última janela fechada: em segundo plano (somente o conector de IA)")
+    Thread.new do
+      sleep 5
+      GC.start
+      # devolve ao Windows as páginas que o processo não usa mais
+      Win32.call(:SetProcessWorkingSetSize, Win32.call(:GetCurrentProcess), -1, -1)
+    end
+  end
+
+  private def create_environment(attempt = 1, &on_env)
+    WebView2::Environment.create(@loader_dll, @user_data_dir, on_error: lambda { |message|
+      if attempt < 10
+        # o navegador anterior pode ainda estar terminando
+        Thread.new do
+          sleep 1
+          UI.post { create_environment(attempt + 1, &on_env) }
+        end
+      else
+        log("APP", "não foi possível reabrir a interface: #{message}")
+        @restoring = false
+        Win32.message_box("Não foi possível reabrir o SE Suite WebViewer: #{message}")
+      end
+    }) do |env|
+      @env = env
+      on_env&.call
+    end
+  rescue StandardError => e
+    log("APP", "não foi possível reabrir a interface: #{e.message}")
+    @restoring = false
   end
 
   def next_tab_id = "tab_#{@tab_seq += 1}"
@@ -243,9 +340,12 @@ class BrowserApp
     @windows.delete(win)
     broadcast
     return unless @windows.empty?
-    log("APP", "última janela fechada, encerrando")
-    @on_quit&.call
-    UI.quit
+    if !@exiting && @keep_in_background&.call
+      enter_background
+    else
+      log("APP", "última janela fechada, encerrando")
+      quit
+    end
   end
 
   def broadcast
@@ -702,6 +802,7 @@ class MainWindow
       ["Fechar Aba Atual\tCtrl+W", :close_active_tab],
       nil,
       ["Configurações...", :settings],
+      ["Integrações com IA...", [:settings, "ia"]],
       ["Sair", :quit]
     ]],
     ["Atalhos", []]
@@ -812,6 +913,11 @@ class MainWindow
       close_window
       0
     end
+  end
+
+  def bring_to_front
+    Win32.call(:ShowWindow, @hwnd, Win32::SW_RESTORE) unless Win32.call(:IsIconic, @hwnd).zero?
+    Win32.call(:SetForegroundWindow, @hwnd)
   end
 
   def apply_theme
@@ -1409,7 +1515,8 @@ class MainWindow
   def close_window
     return if @closing
     @closing = true
-    views = [*@tabs.flat_map { |t| [t.left, t.right, t.secondary] }, *@temp_views, @chrome].compact
+    @app.window_closing(self)
+    views =[*@tabs.flat_map { |t| [t.left, t.right, t.secondary] }, *@temp_views, @chrome].compact
     @tabs.clear
     @temp_views.clear
     views.each(&:close)
@@ -1456,10 +1563,24 @@ class MainWindow
     view.map_folder(DocReader::HOST, DocReader::ROOT) # leitor de documentos (https://leitor.sesuite-webviewer.example/)
     view.on_web_message do |msg|
       if msg.is_a?(Hash) && msg["type"] == "suite_setup" && view.source == SuiteSite::SETUP_URL
-        was_configured = SuiteSite.configured?
-        response = SuiteSite.handle(msg)
-        @app.on_site_configured&.call if !was_configured && SuiteSite.configured?
-        view.post_json(response)
+        if msg["action"] == "save"
+          Thread.new do
+            begin
+              verified = SuiteSite.verify(msg["url"])
+              UI.post do
+                next if view.closed? || view.source != SuiteSite::SETUP_URL
+                was_configured = SuiteSite.configured?
+                response = SuiteSite.handle(msg, verified: verified)
+                @app.on_site_configured&.call if !was_configured && SuiteSite.configured?
+                view.post_json(response)
+              end
+            rescue StandardError => e
+              UI.post { view.post_json(type: "suite_setup", ok: false, error: e.message) unless view.closed? }
+            end
+          end
+        else
+          view.post_json(SuiteSite.handle(msg))
+        end
       elsif msg.is_a?(Hash) && msg["type"] == "extensions" && view.source == ExtensionSetup::URL
         @app.extension_setup.bridge = @app.session_bridge
         Thread.new do

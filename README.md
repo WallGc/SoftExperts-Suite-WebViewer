@@ -15,6 +15,7 @@ Abra o PowerShell na pasta do projeto. Na primeira execução, baixe o component
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\download.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\install-dependencies.ps1
 ```
 
 Depois, inicie a aplicação:
@@ -24,8 +25,10 @@ ruby app.rb
 ```
 
 Na primeira abertura, uma janela de configuração solicita o endereço do SE Suite da sua
-organização. Cole o link de acesso e clique em **Salvar e abrir SE Suite**. O WebViewer
-será iniciado após salvar essa configuração; nas próximas aberturas, ele abrirá diretamente.
+organização. Cole o link de acesso e clique em **Verificar e abrir SE Suite**. Somente versões
+**3.0.x** são aceitas. A página de login informa `systemVersion`, verificado sem enviar credenciais.
+A versão é conferida também nas próximas aberturas e ao trocar o endereço. Versões incompatíveis
+são bloqueadas; falhas de rede/VPN ou metadados ausentes permitem corrigir o endereço e tentar novamente.
 
 Entre com suas credenciais habituais do SoftExpert Suite. É necessário estar conectado
 à rede ou à VPN da organização quando o servidor exigir esse acesso.
@@ -38,6 +41,7 @@ O botão **Configurações** na barra superior abre uma janela própria com:
 - **Geral**: endereço do SE Suite e modo de abertura de documentos (Normal ou Fast).
 - **Atalhos e split**: editar e reordenar até nove atalhos e configurar/remover os links de cada painel.
 - **Extensão do navegador**: instalação e estado da extensão em cada navegador.
+- **Integrações com IA**: conectar Claude/ChatGPT, conferir a sessão e pesquisar a DC010 em segundo plano.
 - **Aplicativo**: verificação automática de novas versões, atualização com confirmação, pasta do aplicativo e
   limpeza das permissões salvas.
 
@@ -47,6 +51,31 @@ Quando a página aberta contém um iframe, um botão fixo no canto inferior dire
 abri-lo em uma nova guia do navegador. O mesmo vale para **Opções > Iframe no Navegador**
 (Ctrl+P), que fica desabilitado em páginas sem iframe. Esse recurso não exige a extensão.
 
+
+## Segundo plano
+
+Fechar a última janela mantém o app na bandeja do Windows somente com o conector de IA; os
+processos do WebView2 são encerrados para liberar memória. Clique no ícone (ou abra o app de
+novo) para reabrir a interface. As abas abertas não são restauradas. Para encerrar tudo, clique
+com o botão direito no ícone e escolha **Sair**.
+
+## Integrações com IA
+
+Em **Configurações > Integrações com IA**, conecte o Claude por pacote de extensão local
+ou configure o ChatGPT com suporte a MCP local. A instalação exige a autorização/ativação
+no aplicativo de IA. O WebViewer confirma a conexão quando o processo do conector se comunica.
+
+Depois da instalação inicial do iniciador, o código dos conectores acompanha as releases do
+WebViewer. Atualize e reabra o WebViewer, depois reinicie a conexão no Claude/ChatGPT. Não é
+necessário reinstalar o conector a cada release. Pacotes antigos do Claude precisam ser
+substituídos uma vez pelo novo pacote; configurações antigas gerenciadas do ChatGPT são migradas.
+
+Faça login no SE Suite. O motor usa a sessão autenticada para consultar a API de documentos,
+sem precisar abrir a DC010 ou fazer uma pesquisa manual. A aba do WebViewer pode permanecer
+no portal ou em outra página. Cada operação verifica a sessão no servidor; se ela vencer,
+pede novo login no WebViewer.
+Buscas e leituras não abrem abas visíveis. O mesmo motor atende a pesquisa manual das configurações.
+Veja a [instalação, ferramentas e estados de sessão](docs/AI-CONNECTOR.md).
 
 ## FAST, atalhos e painéis
 
@@ -61,9 +90,11 @@ indicador de carregamento aparecem na barra de abas. O aviso some ao concluir ou
 A conversão Word atualiza apenas os campos DOCVARIABLE necessários do Suite e evita
 recalcular a paginação duas vezes. Prévias idênticas são reutilizadas em um cache privado
 do processo (até 256 MB), invalidado por alterações do arquivo, variáveis ou senha e
-removido ao encerrar o aplicativo. O download sempre usa os bytes originais, sem conversão.
+removido ao encerrar o aplicativo. O Word e o Excel usados na conversão ficam ligados, ocultos, por
+até 5 minutos entre documentos, para os próximos abrirem em menos de um segundo. Enquanto o Word
+liga, um DOCX já aparece em uma prévia rápida, trocada pela versão paginada. O download sempre usa os bytes originais, sem conversão.
 
-Pacotes ZIP recebidos do Suite mostram uma lista de arquivos, omitindo os auxiliares INI e EXP. Escolha um item e use **Baixar**
+Pacotes ZIP com um só documento mostram o documento, sem o nome do ZIP. Os demais mostram uma lista de arquivos, omitindo os auxiliares INI e EXP. Escolha um item e use **Baixar**
 para salvar esse original sem ZIP, quando o Suite permitir download. **Exportar**, ao lado de
 Baixar, cria um PDF apenas para documentos Word; o bloqueio do original continua respeitado.
 

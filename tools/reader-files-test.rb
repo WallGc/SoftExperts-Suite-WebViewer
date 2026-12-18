@@ -42,6 +42,22 @@ class ReaderFilesTest < Minitest::Test
     end
   end
 
+  def test_single_document_package_shows_the_document_instead_of_the_zip
+    code = "dbd6c0da-8598-4344-abc7-fc9382773ea92759504999683646616"
+    exp = "\"IDDOCUMENT\" \"DOC-1\"\r\n\"NMTITLE\" \"Relatório\"\r\n"
+    { { "relatorio.txt" => "a", "x.ini" => "b" } => "relatorio.txt",
+      { "#{code}.txt" => "a", "#{code}.exp" => exp } => "DOC-1 - Relatório",
+      { "#{code}.txt" => "a", "outro.exp" => exp, "x.ini" => "b" } => "DOC-1 - Relatório",
+      { "#{code}.txt" => "a" } => "Documento TXT",
+      { "a.txt" => "a", "b.txt" => "b" } => "128e84d4.zip" }.each do |files, title|
+      Dir.mktmpdir do |dir|
+        session = { id: "t", dir: dir, title: "128e84d4.zip", selected: 0 }
+        DocReader.populate(session, zip(files), name: "128e84d4.zip", ext: ".zip", log: ->(*) {})
+        assert_equal title, JSON.parse(File.read(File.join(dir, "info.json"), encoding: "UTF-8"))["title"]
+      end
+    end
+  end
+
   def test_doc_preview_is_converted_but_download_source_remains_the_original
     Dir.mktmpdir do |dir|
       session = { id: "test", dir: dir, title: "DOC", selected: 0 }
@@ -76,6 +92,25 @@ class ReaderFilesTest < Minitest::Test
     damaged.setbyte(35, damaged.getbyte(35) ^ 1)
     assert_raises(RuntimeError) { ReaderArchive.entries(damaged) }
     assert_raises(RuntimeError) { ReaderArchive.entries(bytes[0...-15]) }
+  end
+
+  def test_direct_office_document_is_kept_as_one_file_instead_of_unpacking_its_xml
+    Dir.mktmpdir do |dir|
+      bytes = zip({ "word/document.xml" => '<document><p>conteudo</p></document>', "docProps/core.xml" => '<core/>' })
+      source = File.join(dir, "download.docx")
+      File.binwrite(source, bytes)
+      target = OfficeConvert.method(:target_ext)
+      OfficeConvert.define_singleton_method(:target_ext) { |_| nil }
+      session = DocReader.prepare_package(source, name: "documento.docx", ext: ".docx", log: ->(*) {})
+      assert_equal 1, session[:files].size
+      item = session[:files].first
+      assert_equal ".docx", item[:ext]
+      assert_equal "documento.docx", item[:name]
+      assert_equal bytes, File.binread(File.join(session[:dir], item[:file]))
+    ensure
+      OfficeConvert.define_singleton_method(:target_ext, target) if target
+      DocReader.cleanup(session, log: ->(*) {})&.join if session
+    end
   end
 
   def test_navigation_settings_persist_order_and_independent_split_rules

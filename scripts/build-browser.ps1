@@ -16,6 +16,15 @@ $nativeOptions = @('--output', 'vendor\SESuiteSessionHost.exe', '--no-lzma', '--
     '--set-version-string', 'CompanyName', 'SE Suite WebViewer', '--set-requested-execution-level', 'asInvoker')
 & ocran lib\native\session_host.rb lib\session_bridge.rb lib\suite_site.rb @nativeOptions
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o componente de integracao.' }
+$mcpOptions = @('--output', 'vendor\SESuiteMCP.exe', '--no-lzma', '--icon', 'icon.ico',
+    '--set-file-version', ($metadata.version + '.0'), '--set-product-version', ($metadata.version + '.0'),
+    '--set-version-string', 'ProductName', 'SE Suite WebViewer',
+    '--set-version-string', 'FileDescription', 'SE Suite WebViewer - Local MCP', '--set-requested-execution-level', 'asInvoker')
+& ocran lib\native\mcp_host.rb lib\mcp_server.rb lib\ai_bridge.rb @mcpOptions
+if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o conector MCP.' }
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $compiler /nologo /target:exe /platform:x64 /reference:System.Web.Extensions.dll /out:vendor\SESuiteMCPLauncher.exe packaging\MCPLauncher.cs
+if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o iniciador do conector MCP.' }
 & "$PSScriptRoot\build.ps1" -OutputPath 'dist\SE Suite WebViewer-browser.exe'
 
 $packagePath = Join-Path $ProjectRoot 'dist\Extensoes-Navegadores'

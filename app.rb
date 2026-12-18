@@ -47,6 +47,14 @@ BASE_DIR = AppPaths.base_dir(SRC_DIR)
 # ícone fixado na barra de tarefas (o mesmo ID é gravado no atalho pelo instalador).
 AppIdentity.apply if !defined?(Ocran) && AppPaths.install_root
 
+# Instância única: se o app já está aberto (ou na bandeja), só pede para ele mostrar a janela.
+# Uma versão mais nova recém-instalada pede para a antiga se encerrar e segue no lugar dela.
+unless defined?(Ocran)
+  require_relative "lib/tray"
+  exit 0 if Tray.forward_to_running(version: Tray.release_version(SRC_DIR),
+                                    section: ARGV.include?("--extensions") ? "extensao" : nil)
+end
+
 # A primeira configuracao acontece antes de carregar o navegador e seus servicos.
 unless defined?(Ocran)
   SuiteSite.load(BASE_DIR)
@@ -57,6 +65,9 @@ require_relative "lib/browser"
 require_relative "lib/cdp_logger"
 require_relative "lib/session_bridge"
 require_relative "lib/app_update"
+require_relative "lib/dc010_documents"
+require_relative "lib/ai_setup"
+require_relative "lib/tray"
 
 # Durante o build (build.ps1) o OCRAN executa o script só para descobrir as bibliotecas usadas:
 # carrega também as que o Ruby só puxaria sob demanda e sai sem abrir janela.
@@ -110,6 +121,7 @@ UI.init(File.join(SRC_DIR, "icon.ico"), ->(msg) { log.line("UI", "--", msg) })
 
 logger = nil
 session_bridge = nil
+ai_bridge = nil
 save_cookies = lambda do
   logger&.persist_session_cookies(except_hosts: session_bridge&.connected? ? [SuiteSite.host] : [])
 end
@@ -137,6 +149,61 @@ logger = CdpLogger.new(port: port, log: log, hook_js: hook_js, on_ready: lambda 
   start_bridge.call
   UI.post { app.mark_ready }
 })
+cookies = ->(url) { logger.cookie_header(url) }
+app.ai_engine = DC010::Engine.new(origin: -> { SuiteSite.origin }, cookies: cookies,
+  asset_prefix: -> { SuiteSite.compatibility&.dig(:asset_prefix) },
+  session_cookies: -> { logger.session_cookie_header(SuiteSite.homepage) },
+  documents: DC010::Documents.new(origin: -> { SuiteSite.origin }, cookies: cookies))
+logger.request_observer = ->(request) { app.ai_engine.observe(request) }
+begin
+  ai_bridge = AiBridge::Server.new(engine: app.ai_engine).start
+  app.ai_bridge = ai_bridge
+  app.ai_setup = AiSetup.new(server: ai_bridge, source: SRC_DIR)
+rescue StandardError
+  log.line("IA", "--", "Integração indisponível; verifique se outra instância do WebViewer está aberta.")
+end
+
+# Bandeja: fechar a última janela mantém só o conector de IA (o WebView2 é descarregado);
+# clicar no ícone reabre a interface. "Sair" no menu do ícone encerra tudo.
+tray = nil
+app.keep_in_background = -> { !!ai_bridge && !!tray && Settings.pref("segundo_plano") != false }
+app.before_last_close = lambda do
+  save_cookies.call # o login sobrevive ao navegador ser descarregado
+  logger.snapshot_cookies
+end
+app.on_background = lambda do
+  logger.pause
+  OfficeConvert.stop_workers # Word/Excel do leitor também liberam a memória
+  tray&.tooltip = "#{WINDOW_TITLE} — em segundo plano (conector de IA ativo)"
+  unless Settings.pref("aviso_segundo_plano")
+    tray&.balloon(WINDOW_TITLE, "Continua em segundo plano para manter o conector de IA. " \
+                                "Clique no ícone para abrir ou use \"Sair\" no menu do ícone para encerrar.")
+    Settings.save_pref("aviso_segundo_plano", true)
+  end
+end
+app.on_restore = lambda do
+  logger.resume
+  tray&.tooltip = WINDOW_TITLE
+end
+begin
+  tray = Tray::Icon.new(File.join(SRC_DIR, "icon.ico"),
+    on_open: -> { app.restore },
+    on_ai: -> { app.restore(section: "ia") },
+    on_exit: -> { app.exit_app },
+    on_instance: lambda { |section, version|
+      if version > Tray.version_code(AppUpdate.running_version)
+        log.line("APP", "--", "versão mais nova aberta: encerrando esta para dar lugar a ela")
+        UI.post { app.exit_app }
+        :exiting
+      else
+        UI.post { app.restore(section: section) }
+        :shown
+      end
+    },
+    log: ->(msg) { log.line("APP", "--", msg) })
+rescue StandardError => e
+  log.line("APP", "--", "bandeja indisponível: #{e.message}")
+end
 
 # Leitor de documentos no app (modo leitura) no lugar do .exe/Word/Excel — lib/doc_reader.rb
 DocReader.setup(File.join(SRC_DIR, "lib", "viewer"))
@@ -158,6 +225,11 @@ begin
   app.start(File.join(SRC_DIR, "vendor", "WebView2Loader.dll"), DATA_DIR) do
     logger.start
     Thread.new do
+      begin
+        app.ai_setup&.refresh_installed
+      rescue StandardError
+        log.line("IA", "--", "Não foi possível preparar a atualização do conector. Confira Integrações com IA nas configurações.")
+      end
       app.extension_setup.refresh_installed.each { |error| log.line("EXTENSAO", "--", error) }
       AppUpdate.start if Settings.config["Check Updates"] != false && Settings.pref("check_updates") != false
     rescue StandardError => e
@@ -195,6 +267,8 @@ rescue Exception => e
   Win32.message_box("Erro ao iniciar: #{e.message}") rescue nil
   raise
 ensure
+  tray&.remove
+  ai_bridge&.stop
   session_bridge&.stop
   logger&.stop
   log.line("APP", "--", "encerrado")

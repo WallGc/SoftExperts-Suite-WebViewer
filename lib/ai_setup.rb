@@ -1,0 +1,146 @@
+require "json"
+require "fileutils"
+require "digest/sha2"
+require "zlib"
+require_relative "ai_bridge"
+require_relative "mcp_server"
+
+# Installation is user initiated. AI apps must still authorize/start the connection.
+class AiSetup
+  BEGIN_MARK = "# BEGIN SESUITE WEBVIEWER MCP"
+  END_MARK = "# END SESUITE WEBVIEWER MCP"
+
+  def initialize(server:, source:, config_path: nil)
+    @server, @source = server, source
+    @config_path = config_path || File.join(ENV["CODEX_HOME"] || File.join(Dir.home, ".codex"), "config.toml")
+    @lock = Mutex.new
+  end
+
+  def handle(message)
+    @lock.synchronize do
+      case message["action"]
+      when "status"
+        deploy_runtime if @launcher_update_pending
+        { **@server.status, launcher_update_pending: !!@launcher_update_pending }
+      when "connect"
+        client = message["client"]
+        raise "Aplicativo desconhecido." unless AiBridge::CLIENTS.include?(client)
+        launcher = deploy_runtime
+        if client == "chatgpt" && @launcher_update_pending
+          raise "Feche o ChatGPT para concluir a atualização do iniciador e clique em Conectar novamente."
+        end
+        credential = @server.enroll(client)
+        if client == "claude"
+          path = bundle(File.join(@source, "vendor", "SESuiteMCPLauncher.exe"), credential)
+          { **@server.status, path: path, message: "Pacote preparado. No Claude: Configurações → Aplicativo desktop → Extensões → Avançado → Instalar extensão. Selecione este arquivo e autorize a instalação." }
+        else
+          install_chatgpt(launcher, credential)
+          { **@server.status, path: @config_path, message: "Conector configurado. Reinicie o ChatGPT e habilite SE Suite nos servidores MCP. A conexão será confirmada quando o aplicativo iniciar o conector." }
+        end
+      when "disconnect"
+        client = message["client"]
+        raise "Aplicativo desconhecido." unless AiBridge::CLIENTS.include?(client)
+        # Revoke first, including an already running host.
+        @server.revoke(client)
+        edit_chatgpt(nil) if client == "chatgpt"
+        { **@server.status, message: "Acesso revogado. No Claude, você também pode remover a extensão nas configurações." }
+      else raise "Operação desconhecida."
+      end
+    end
+  end
+
+  # Runs after an app update/restart, only for users who already opted in.
+  # No AI app configuration is created merely by launching the WebViewer.
+  def refresh_installed
+    @lock.synchronize do
+      clients = AiBridge::CLIENTS.select { |client| File.file?(File.join(@server.root, "#{client}.json")) }
+      return false if clients.empty?
+      launcher = deploy_runtime
+      if clients.include?("chatgpt") && File.file?(@config_path) && File.binread(@config_path).include?(BEGIN_MARK)
+        install_chatgpt(launcher, File.join(@server.root, "chatgpt.json"))
+      end
+      true
+    end
+  end
+
+  private
+
+  def deploy_runtime
+    source = File.join(@source, "vendor", "SESuiteMCP.exe")
+    bootstrap = File.join(@source, "vendor", "SESuiteMCPLauncher.exe")
+    raise "O componente de IA não foi empacotado. Execute scripts/build-browser.ps1 para gerar esta versão." unless File.file?(source) && File.file?(bootstrap)
+    destination = File.join(@server.root, "SESuiteMCP-#{Digest::SHA256.file(source).hexdigest[0, 16]}.exe")
+    FileUtils.mkdir_p(@server.root)
+    FileUtils.cp(source, destination) unless File.file?(destination) && Digest::SHA256.file(destination).hexdigest == Digest::SHA256.file(source).hexdigest
+    AiBridge.atomic_json(File.join(@server.root, "runtime.json"), format: 1, host: destination,
+      sha256: Digest::SHA256.file(source).hexdigest, version: SuiteMCP::VERSION)
+    launcher = File.join(@server.root, "SESuiteMCPLauncher.exe")
+    @launcher_update_pending = false
+    if !File.file?(launcher) || Digest::SHA256.file(launcher).hexdigest != Digest::SHA256.file(bootstrap).hexdigest
+      temporary = "#{launcher}.#{SecureRandom.hex(4)}.tmp"
+      begin
+        FileUtils.cp(bootstrap, temporary)
+        File.rename(temporary, launcher)
+      rescue Errno::EACCES, Errno::EPERM
+        raise unless File.file?(launcher)
+        @launcher_update_pending = true
+      ensure
+        File.delete(temporary) if File.file?(temporary)
+      end
+    end
+    launcher
+  end
+
+  def install_chatgpt(launcher, credential)
+    block = [BEGIN_MARK, "[mcp_servers.sesuite_webviewer]", "command = #{JSON.generate(launcher.tr('/', '\\'))}",
+      "args = #{JSON.generate(['--runtime', File.join(@server.root, 'runtime.json').tr('/', '\\'), '--credential', credential.tr('/', '\\')])}", "enabled = true", "startup_timeout_sec = 30", "tool_timeout_sec = 180", END_MARK].join("\n")
+    edit_chatgpt(block)
+  end
+
+  def edit_chatgpt(block)
+    previous = File.file?(@config_path) ? File.binread(@config_path).force_encoding("UTF-8") : ""
+    raise "O arquivo de configuração do ChatGPT não está em UTF-8." unless previous.valid_encoding?
+    managed = /#{Regexp.escape(BEGIN_MARK)}\r?\n.*?#{Regexp.escape(END_MARK)}\r?\n?/m
+    if previous.include?(BEGIN_MARK) != previous.include?(END_MARK) || previous.scan(BEGIN_MARK).size > 1
+      raise "O bloco do SE Suite foi alterado no config.toml. Confira-o antes de conectar novamente."
+    end
+    remaining = previous.sub(managed, "")
+    if block && remaining.match?(/^\s*\[\s*mcp_servers\.(?:sesuite_webviewer|"sesuite_webviewer"|'sesuite_webviewer')(?:\s*\]|\.)/)
+      raise "Já existe uma configuração manual chamada sesuite_webviewer. Renomeie-a para usar a instalação automática."
+    end
+    return if !block && remaining == previous
+    updated = remaining + (block ? "#{remaining.empty? || remaining.end_with?("\n") ? '' : "\n"}#{block}\n" : "")
+    return if updated == previous
+    FileUtils.mkdir_p(File.dirname(@config_path))
+    if File.file?(@config_path)
+      FileUtils.cp(@config_path, "#{@config_path}.sesuite-#{Time.now.strftime('%Y%m%d%H%M%S')}-#{SecureRandom.hex(3)}.bak")
+    end
+    temp = "#{@config_path}.sesuite-#{Process.pid}.tmp"
+    File.open(temp, "wb", perm: 0o600) { |file| file.write(updated.encode("UTF-8")) }
+    current = File.file?(@config_path) ? File.binread(@config_path) : ""
+    raise "A configuração foi alterada por outro aplicativo. Tente novamente." unless current == previous.b
+    File.rename(temp, @config_path)
+  ensure
+    File.delete(temp) if temp && File.exist?(temp)
+  end
+
+  def bundle(launcher, credential)
+    manifest = { manifest_version: "0.3", name: "sesuite-webviewer", version: SuiteMCP::VERSION,
+      display_name: "SE Suite WebViewer", description: "Busca e leitura na DC010 usando a sessão local do WebViewer.", author: { name: "SE Suite WebViewer" },
+      server: { type: "binary", entry_point: "server/SESuiteMCPLauncher.exe", mcp_config: { command: "${__dirname}/server/SESuiteMCPLauncher.exe", args: ["--runtime", File.join(@server.root, "runtime.json").tr("/", "\\"), "--credential", credential.tr("/", "\\")] } },
+      compatibility: { platforms: ["win32"] } }
+    # This private local bundle contains a credential file PATH, never Suite tokens/cookies.
+    files = { "manifest.json" => JSON.pretty_generate(manifest), "server/SESuiteMCPLauncher.exe" => File.binread(launcher) }
+    path = File.join(@server.root, "SESuite-WebViewer.mcpb")
+    bytes = +"".b
+    central = +"".b
+    files.each do |name, body|
+      name, body = name.b, body.b
+      crc = Zlib.crc32(body)
+      central << [0x02014b50, 20, 20, 0x800, 0, 0, 0, crc, body.bytesize, body.bytesize, name.bytesize, 0, 0, 0, 0, 0, bytes.bytesize].pack("VvvvvvvVVVvvvvvVV") << name
+      bytes << [0x04034b50, 20, 0x800, 0, 0, 0, crc, body.bytesize, body.bytesize, name.bytesize, 0].pack("VvvvvvVVVvv") << name << body
+    end
+    File.binwrite(path, bytes + central + [0x06054b50, 0, 0, files.size, files.size, central.bytesize, bytes.bytesize, 0].pack("VvvvvVVv"))
+    path
+  end
+end

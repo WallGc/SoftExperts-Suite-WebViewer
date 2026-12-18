@@ -15,13 +15,14 @@
 
   nav { width: 252px; flex-shrink: 0; padding: 22px 12px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
   nav h1 { font-size: 20px; margin: 0 10px 18px; font-weight: 600; }
-  nav a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; white-space: nowrap; border-radius: 6px; color: var(--text); text-decoration: none; position: relative; }
+  nav a { display: grid; grid-template-columns: 16px minmax(0, 1fr) 8px; align-items: center; column-gap: 10px; padding: 9px 12px; white-space: nowrap; border-radius: 6px; color: var(--text); text-decoration: none; position: relative; }
   nav a:hover { background: var(--accent-soft); }
   nav a[aria-current="page"] { background: var(--card); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
   nav a[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }
-  nav svg { flex-shrink: 0; color: var(--muted); }
+  nav svg { display: block; width: 16px; height: 16px; color: var(--muted); }
+  nav .nav-label { grid-column: 2; }
   nav a[aria-current="page"] svg { color: var(--accent); }
-  nav .badge { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+  nav .badge { grid-column: 3; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
   nav .badge.ok { background: var(--ok); }
   nav footer { margin-top: auto; padding: 0 12px; font-size: 12px; color: var(--muted); }
 
@@ -85,6 +86,11 @@
   .shortcut-row { display:grid; grid-template-columns:28px 1fr 1.6fr auto auto auto; gap:6px; align-items:center; margin:8px 0; }
   .shortcut-row input { min-width:0; width:100%; }
   .shortcut-row button { padding:4px 8px; }
+  #ai-search-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 16px; align-items: end; }
+  #ai-search-form label { display: flex; flex-direction: column; gap: 6px; }
+  #ai-search-form input { width: 100%; min-width: 0; }
+  #ai-search-form p { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; margin: 0; }
+  @media (max-width: 900px) { #ai-search-form { grid-template-columns: 1fr; } }
   textarea { width:100%; min-height:125px; resize:vertical; padding:10px; color:var(--text); background:var(--card);
     border:1px solid var(--line); border-radius:6px; font:12px Consolas,monospace; }
 </style></head>
@@ -93,14 +99,19 @@
     <h1>Configurações</h1>
     <a href="#geral" data-section="geral">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M14.2 8h-1.6M3.4 8H1.8M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1M12.4 12.4l-1.1-1.1M4.7 4.7 3.6 3.6"/></svg>
-      Geral</a>
-    <a href="#atalhos" data-section="atalhos">☆ Atalhos e split</a>
+      <span class="nav-label">Geral</span></a>
+    <a href="#atalhos" data-section="atalhos">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m8 1.5 2 4.1 4.5.7-3.3 3.2.8 4.5L8 11.9l-4 2.1.8-4.5L1.5 6.3 6 5.6z"/></svg>
+      <span class="nav-label">Atalhos e split</span></a>
     <a href="#extensao" data-section="extensao">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5h2.5v1.8a1.2 1.2 0 1 0 2.4 0V2.5h2.6v3.8h-1.8a1.2 1.2 0 1 0 0 2.4h1.8v4.8H2.5V9.2h1.8a1.2 1.2 0 1 0 0-2.4H2.5V2.5H6z"/></svg>
-      Extensão do navegador<span id="ext-badge" class="badge" aria-hidden="true"></span></a>
+      <span class="nav-label">Extensão do navegador</span><span id="ext-badge" class="badge" aria-hidden="true"></span></a>
+    <a href="#ia" data-section="ia">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m7 2 1.7 4.3L13 8l-4.3 1.7L7 14l-1.7-4.3L1 8l4.3-1.7zM13 1v4M11 3h4"/></svg>
+      <span class="nav-label">Integrações com IA</span></a>
     <a href="#aplicativo" data-section="aplicativo">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 5.5h12"/></svg>
-      Aplicativo</a>
+      <span class="nav-label">Aplicativo</span></a>
     <footer id="version"></footer>
   </nav>
 
@@ -110,7 +121,7 @@
       <p class="lead">Endereço do SE Suite e forma de abrir documentos.</p>
       <div class="card">
         <h3>Endereço do SE Suite</h3>
-        <p>O endereço usado para acessar o SE Suite da sua organização. Fica salvo somente neste computador.</p>
+        <p>Endereço do SE Suite da sua organização. Somente versões 3.0.x são aceitas; a versão é conferida ao salvar e ao abrir o aplicativo.</p>
         <form id="site-form" class="row" novalidate>
           <input id="site-url" type="text" inputmode="url" spellcheck="false" autocomplete="url" placeholder="https://suite.exemplo.com/softexpert" aria-label="Endereço web do SE Suite">
           <button id="site-save" class="primary" type="submit">Salvar</button>
@@ -176,6 +187,41 @@
         <div id="ext-msg" class="msg" role="status" aria-live="polite">Verificando instalação e conexão...</div>
         <div id="browsers"></div>
         <p class="hint" style="margin-top:12px">A extensão só é confirmada quando encontrada no perfil do navegador ou conectada ao app. Nenhuma política do navegador é alterada.</p>
+      </div>
+    </section>
+
+    <section id="ia" data-section="ia" hidden>
+      <h2>Integrações com IA</h2>
+      <p class="lead">Consulte a DC010 pelo WebViewer, Claude ou ChatGPT instalados no computador.</p>
+      <div class="card">
+        <h3>Sessão do SE Suite</h3>
+        <p>Entre no SE Suite e mantenha o WebViewer aberto em qualquer aba. O motor pesquisa e lê arquivos em segundo plano usando essa sessão; não é necessário abrir a DC010. Quando a sessão vencer, entre novamente e repita o pedido.</p>
+        <div id="ai-session" class="msg" role="status" aria-live="polite">Sessão ainda não verificada.</div>
+        <button id="ai-test" type="button">Testar sessão e conexão</button>
+      </div>
+      <div class="card">
+        <h3>Aplicativos de IA</h3>
+        <p>Ao conectar, você permite que o aplicativo de IA solicite pesquisas e conteúdo dos documentos acessíveis à sua sessão. Os cookies e a senha permanecem no WebViewer.</p>
+        <div id="ai-clients"></div>
+        <div id="ai-msg" class="msg" role="status" aria-live="polite"></div>
+        <div id="ai-runtime-note" class="msg" role="status" hidden></div>
+        <code id="ai-path" class="path" hidden></code>
+        <button id="ai-copy" type="button" hidden>Copiar caminho</button>
+        <small>Instale este iniciador uma vez. As próximas atualizações do WebViewer atualizam o conector; reinicie Claude/ChatGPT para carregar a nova versão. Conectores antigos do Claude precisam ser substituídos uma vez por este pacote. Use aplicativos com suporte a MCP local.</small>
+      </div>
+      <div class="card">
+        <h3>Pesquisa em segundo plano</h3>
+        <p>Usa os mesmos filtros e permissões do conector, sem trocar a aba aberta.</p>
+        <form id="ai-search-form">
+          <label>Identificador <input id="ai-identifier" type="text" autocomplete="off" maxlength="300"></label>
+          <label>Título <input id="ai-title" type="text" autocomplete="off" maxlength="300"></label>
+          <label>Responsável / autor <input id="ai-owner" type="text" autocomplete="off" maxlength="300"></label>
+          <p><button id="ai-search" class="primary" type="submit">Pesquisar DC010</button> <button id="ai-next" type="button" hidden>Próxima página</button></p>
+        </form>
+        <div id="ai-search-msg" class="msg" role="status" aria-live="polite"></div>
+        <div id="ai-results"></div>
+        <pre id="ai-text" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto" tabindex="0" aria-label="Texto extraído do documento"></pre>
+        <button id="ai-more" type="button" hidden>Continuar leitura</button>
       </div>
     </section>
 

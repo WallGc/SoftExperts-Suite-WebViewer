@@ -64,6 +64,7 @@ Desktop.ini
 *.zip
 *.xpi
 *.crx
+*.mcpb
 
 # Bancos, capturas de rede e temporarios que podem conter sessao ou documentos
 *.db

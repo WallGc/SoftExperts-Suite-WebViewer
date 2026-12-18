@@ -17,16 +17,32 @@ module WebView2
     attr_reader :ptr
 
     # Cria o ambiente (assíncrono). O bloco recebe o Environment quando pronto.
-    def self.create(loader_dll, user_data_dir, &on_ready)
+    # on_error: ->(mensagem) em vez de exceção (usado ao recriar o ambiente depois do segundo plano).
+    def self.create(loader_dll, user_data_dir, on_error: nil, &on_ready)
       lib = Fiddle.dlopen(loader_dll)
       create_fn = Fiddle::Function.new(lib["CreateCoreWebView2EnvironmentWithOptions"], [V, V, V, V], I)
+      handler = nil
       handler = COM::Callback.new(:ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, [I, V]) do |hr, env|
-        raise COM::Error, format("criação do ambiente WebView2 falhou: 0x%08X", hr & 0xFFFFFFFF) if hr.negative?
+        (@pending ||= []).delete(handler)
+        if hr.negative?
+          message = format("criação do ambiente WebView2 falhou: 0x%08X", hr & 0xFFFFFFFF)
+          next on_error.call(message) if on_error
+          raise COM::Error, message
+        end
         COM.add_ref(env)
         on_ready.call(new(env.to_i))
       end
+      (@pending ||= []) << handler # mantém o callback vivo até o WebView2 chamar
       hr = create_fn.call(0, Win32.wstr(user_data_dir), 0, handler.to_i)
-      raise COM::Error, format("CreateCoreWebView2EnvironmentWithOptions: 0x%08X", hr & 0xFFFFFFFF) if hr.negative?
+      return unless hr.negative?
+      @pending.delete(handler)
+      message = format("CreateCoreWebView2EnvironmentWithOptions: 0x%08X", hr & 0xFFFFFFFF)
+      on_error ? on_error.call(message) : raise(COM::Error, message)
+    end
+
+    def release
+      COM.release(@ptr)
+      @ptr = 0
     end
 
     def initialize(ptr)

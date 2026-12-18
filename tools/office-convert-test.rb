@@ -51,31 +51,37 @@ class OfficeConvertTest < Minitest::Test
     end
   end
 
-  def test_hidden_worker_reports_output_errors_and_unicode_environment
-    out, err, code = OfficeConvert.run_ps('$env:HC_TEST', { "HC_TEST" => "ação com espaços" })
-    assert_equal 0, code
-    assert_equal "ação com espaços", out.strip
-    assert_empty err
-    _, err, code = OfficeConvert.run_ps("throw 'falha de teste'", {})
-    assert_equal 1, code
-    assert_includes err, "falha de teste"
-    out, _, code = OfficeConvert.run_ps('[Diagnostics.Process]::GetCurrentProcess().MainWindowHandle.ToInt64()', {})
-    assert_equal 0, code
-    assert_equal "0", out.strip
+  def test_worker_is_reused_and_recovers_after_failures
+    skip "Word não instalado" unless OfficeConvert.available?("Word")
+    Dir.mktmpdir("office-ação-") do |dir|
+      source = File.join(dir, "documento.doc")
+      FileUtils.cp(File.expand_path("fixtures/teste.doc", __dir__), source)
+      run = ->(name, password = "") { OfficeConvert.convert_file(source, File.join(dir, name), { "NMTITLE" => "Título" }, password, "Word") }
+      run.("1.pdf")
+      worker = OfficeConvert.worker("Word")
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert File.binread(run.("2.pdf", "sênha")).start_with?("%PDF")
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 3
+      error = assert_raises(RuntimeError) { OfficeConvert.convert_file(File.join(dir, "ausente.doc"), File.join(dir, "x.pdf"), {}, nil, "Word") }
+      assert_includes error.message, "Word não converteu"
+      assert_same worker, OfficeConvert.worker("Word"), "erro no documento não derruba o processo"
+      worker.stop
+      assert File.binread(run.("3.pdf")).start_with?("%PDF")
+      refute_same worker, OfficeConvert.worker("Word")
+      folder = worker.instance_variable_get(:@dir)
+      100.times { File.exist?(folder) ? sleep(0.1) : break }
+      refute File.exist?(folder), "processo encerrado remove a pasta"
+    end
   end
 
   def test_docx_native_pagination_and_pdf_export_preserve_original
     skip "Word não instalado" unless OfficeConvert.available?("Word")
     Dir.mktmpdir("word-layout-") do |dir|
       source = File.join(dir, "documento.docx")
-      variables = File.join(dir, "vars.json")
-      File.write(variables, "{}")
-      script = OfficeConvert::WORD_PS.sub('$doc.ExportAsFixedFormat($env:HC_DST, 17)', '$destination = $env:HC_DST; $format = 16; $doc.SaveAs2([ref]$destination, [ref]$format)')
-      _, err, status = OfficeConvert.run_ps(script, {
-        "HC_SRC" => OfficeConvert.win(File.expand_path("fixtures/teste.doc", __dir__)),
-        "HC_DST" => OfficeConvert.win(source), "HC_VARS" => OfficeConvert.win(variables)
-      })
-      assert_equal 0, status, err
+      script = '$w = New-Object -ComObject Word.Application; try { $d = $w.Documents.Open($env:T_SRC, $false, $true); ' \
+               '$d.SaveAs([ref]$env:T_DST, [ref]16); $d.Close() } finally { $w.Quit() }'
+      env = { "T_SRC" => OfficeConvert.win(File.expand_path("fixtures/teste.doc", __dir__)), "T_DST" => OfficeConvert.win(source) }
+      assert system(env, "powershell.exe", "-NoProfile", "-STA", "-Command", script)
       original = File.binread(source)
       pdf = OfficeConvert.convert(source, vars: { "NMTITLE" => "Título atualizado" })
       assert File.binread(pdf).start_with?("%PDF")

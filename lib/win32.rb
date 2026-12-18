@@ -120,7 +120,20 @@ module Win32
     DwmSetWindowAttribute: fn(DWMAPI, "DwmSetWindowAttribute", [V, I, V, I], I),
     TrackPopupMenuEx: fn(USER32, "TrackPopupMenuEx", [V, I, I, I, V, V], I),
     RegGetValueW: fn(ADVAPI32, "RegGetValueW", [IP, V, V, I, V, V, V], I),
-    GetProcAddress: fn(KERNEL32, "GetProcAddress", [V, IP], V)
+    GetProcAddress: fn(KERNEL32, "GetProcAddress", [V, IP], V),
+    # bandeja / instância única / memória em segundo plano
+    Shell_NotifyIconW: fn(SHELL32, "Shell_NotifyIconW", [I, V], I),
+    RegisterWindowMessageW: fn(USER32, "RegisterWindowMessageW", [V], I),
+    GetSystemMetrics: fn(USER32, "GetSystemMetrics", [I], I),
+    DestroyIcon: fn(USER32, "DestroyIcon", [V], I),
+    FindWindowW: fn(USER32, "FindWindowW", [V, V], V),
+    IsWindow: fn(USER32, "IsWindow", [V], I),
+    GetWindowThreadProcessId: fn(USER32, "GetWindowThreadProcessId", [V, V], I),
+    AllowSetForegroundWindow: fn(USER32, "AllowSetForegroundWindow", [I], I),
+    SendMessageTimeoutW: fn(USER32, "SendMessageTimeoutW", [V, I, IP, IP, I, I, V], IP),
+    SetMenuDefaultItem: fn(USER32, "SetMenuDefaultItem", [V, I, I], I),
+    GetCurrentProcess: fn(KERNEL32, "GetCurrentProcess", [], V),
+    SetProcessWorkingSetSize: fn(KERNEL32, "SetProcessWorkingSetSize", [V, IP, IP], I)
   }.freeze
 
   module_function

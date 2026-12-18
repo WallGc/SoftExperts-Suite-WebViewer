@@ -2,13 +2,14 @@
 require "json"
 require "uri"
 require "fileutils"
+require_relative "suite_compatibility"
 
 module SuiteSite
   SETUP_URL = "https://leitor.sesuite-webviewer.example/setup.html"
   FILE_NAME = "site.local.json"
 
   class << self
-    attr_reader :base_url, :error, :path
+    attr_reader :base_url, :error, :path, :compatibility
 
     def normalize(value)
       text = value.to_s.strip
@@ -35,11 +36,12 @@ module SuiteSite
 
     def load(root)
       @path = File.join(root, FILE_NAME)
-      @base_url = @error = nil
+      @base_url = @error = @compatibility = nil
       if File.file?(@path)
         data = JSON.parse(File.read(@path, encoding: "UTF-8"))
         raise ArgumentError, "Configuração local inválida." unless data.is_a?(Hash)
         @base_url = normalize(data.fetch("base_url"))
+        @compatibility = data["compatibility"]&.transform_keys(&:to_sym) if data["compatibility"].is_a?(Hash)
       end
       configured?
     rescue JSON::ParserError, KeyError, ArgumentError, SystemCallError => e
@@ -48,14 +50,17 @@ module SuiteSite
       false
     end
 
-    def save(value, activate: true)
+    def save(value, activate: true, compatibility: nil)
       normalized = normalize(value)
       raise "Pasta de configuração não inicializada." unless @path
       FileUtils.mkdir_p(File.dirname(@path))
       temporary = "#{@path}.#{Process.pid}.tmp"
-      File.write(temporary, JSON.pretty_generate(base_url: normalized), encoding: "UTF-8")
+      data = { base_url: normalized }
+      data[:compatibility] = compatibility if compatibility
+      File.write(temporary, JSON.pretty_generate(data), encoding: "UTF-8")
       File.rename(temporary, @path)
       @base_url = normalized if activate
+      @compatibility = compatibility if activate
       @error = nil
       normalized
     ensure
@@ -78,15 +83,23 @@ module SuiteSite
       configured? ? "#{@base_url}/#{url.to_s.delete_prefix('/')}" : SETUP_URL
     end
 
-    def handle(message)
+    def verify(value)
+      SuiteCompatibility.probe(normalize(value))
+    end
+
+    def handle(message, verified: nil)
       case message["action"]
       when "status"
         { type: "suite_setup", ok: true, base_url: @base_url, error: @error }
       when "save"
         next_url = normalize(message["url"])
+        verified ||= verify(next_url)
+        unless verified[:base_url] == next_url && verified[:compatible] && SuiteCompatibility.supported?(verified[:version])
+          return { type: "suite_setup", ok: false, error: verified[:message], compatibility: verified }
+        end
         restart = configured? && next_url != @base_url
-        save(next_url, activate: !restart)
-        { type: "suite_setup", ok: true, restart: restart, next_url: homepage }
+        save(next_url, activate: !restart, compatibility: verified)
+        { type: "suite_setup", ok: true, restart: restart, next_url: homepage, compatibility: verified }
       else
         raise ArgumentError, "Operação não reconhecida."
       end

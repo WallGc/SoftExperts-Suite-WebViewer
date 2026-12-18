@@ -10,7 +10,7 @@ require_relative "doc_reader"
 
 class SettingsWindow
   URL = "https://#{DocReader::HOST}/settings.html"
-  SECTIONS = %w[geral atalhos extensao aplicativo].freeze
+  SECTIONS = %w[geral atalhos extensao ia aplicativo].freeze
   WIDTH = 1035 # ~10% maior que a versão inicial (940)
   HEIGHT = 680
 
@@ -124,6 +124,20 @@ class SettingsWindow
   def on_message(msg)
     return unless msg.is_a?(Hash) && @view && @view.source.start_with?(URL)
     case msg["type"]
+    when "ai"
+      Thread.new do
+        begin
+          raise "A integração com IA está indisponível. Feche outras instâncias do WebViewer e tente novamente." unless @app.ai_setup
+          result = if msg["action"] == "call"
+                     @app.ai_engine.call(msg["tool"], msg.fetch("arguments", {}))
+                   else
+                     @app.ai_setup.handle(msg)
+                   end
+          reply(type: "ai", request: msg["request"], ok: true, result: result)
+        rescue StandardError => e
+          reply(type: "ai", request: msg["request"], ok: false, error: e.message)
+        end
+      end
     when "extensions"
       @app.extension_setup.bridge = @app.session_bridge
       Thread.new do
@@ -132,26 +146,41 @@ class SettingsWindow
         reply(response)
       end
     when "settings"
-      response = begin
-        { type: "settings", request: msg["request"], ok: true, **handle(msg) }
-      rescue StandardError => e
-        { type: "settings", request: msg["request"], ok: false, error: e.message }
+      if msg["action"] == "save_site"
+        Thread.new do
+          begin
+            verified = SuiteSite.verify(msg["url"])
+            UI.post { settings_reply(msg, verified: verified) unless @closed }
+          rescue StandardError => e
+            reply(type: "settings", request: msg["request"], ok: false, error: e.message)
+          end
+        end
+      else
+        settings_reply(msg)
       end
-      @view.post_json(response)
     end
   end
 
-  def handle(msg)
+  def settings_reply(msg, verified: nil)
+    response = begin
+      { type: "settings", request: msg["request"], ok: true, **handle(msg, verified: verified) }
+    rescue StandardError => e
+      { type: "settings", request: msg["request"], ok: false, error: e.message }
+    end
+    @view.post_json(response) unless @closed
+  end
+
+  def handle(msg, verified: nil)
     case msg["action"]
     when "status" then status
     when "save_site"
       was_configured = SuiteSite.configured?
-      result = SuiteSite.handle("action" => "save", "url" => msg["url"])
+      result = SuiteSite.handle({ "action" => "save", "url" => msg["url"] }, verified: verified)
       raise ArgumentError, result[:error] unless result[:ok]
       @app.on_site_configured&.call if !was_configured && SuiteSite.configured?
       # Primeira configuração: as abas que mostravam a tela de endereço vão para o SE Suite.
       @app.site_configured unless was_configured
-      { restart: result[:restart], status: status }
+      { restart: result[:restart], status: status, compatibility: result[:compatibility] }
     when "save_navigation"
       Settings.save_navigation(msg)
       @app.windows.each(&:build_menu)
@@ -186,6 +215,7 @@ class SettingsWindow
       update: AppUpdate.state,
       **Settings.navigation_settings,
       base_url: SuiteSite.base_url, site_error: SuiteSite.error,
+      suite_compatibility: SuiteSite.compatibility,
       mode: @app.reader_on ? "Fast" : "Normal",
       check_updates: Settings.config["Check Updates"] != false && Settings.pref("check_updates") != false,
       check_updates_locked: Settings.config["Check Updates"] == false,

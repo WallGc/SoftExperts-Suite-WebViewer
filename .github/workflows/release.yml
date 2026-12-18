@@ -30,9 +30,17 @@ jobs:
         run: |
           gem install minitest --no-document
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/install-dependencies.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/ai-connector-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/session-cookie-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/app-paths-test.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/suite-site-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/suite-compatibility-test.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/initial-setup-test.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -71,6 +79,12 @@ jobs:
           $source = Get-ChildItem dist -Directory -Filter 'build-*' | Select-Object -First 1
           ruby tools/native-host-smoke.rb "$($source.FullName)/source/vendor/SESuiteSessionHost.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/mcp-host-smoke.py "$($source.FullName)/source/vendor/SESuiteMCP.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/mcp-launcher-smoke.py "$($source.FullName)/source/vendor/SESuiteMCPLauncher.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/mcp-host-smoke.py "$($source.FullName)/source/vendor/SESuiteMCPLauncher.exe" "$($source.FullName)/source/vendor/SESuiteMCP.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Content release.json -Raw | ConvertFrom-Json).version
           ruby tools/installer-exe-smoke.rb "../dist/release-$version/SESuite-WebViewer-Setup.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -82,5 +96,7 @@ jobs:
         run: |
           $version = $env:RELEASE_TAG -creplace '^v', ''
           $files = Get-ChildItem "dist/release-$version" -File | ForEach-Object FullName
-          gh release create $env:RELEASE_TAG @files --verify-tag --draft --title "SE Suite WebViewer $version" --generate-notes
+          $notes = "docs/releases/$env:RELEASE_TAG.md"
+          $noteArgs = if (Test-Path $notes) { @("--notes-file", $notes) } else { @("--generate-notes") }
+          gh release create $env:RELEASE_TAG @files --verify-tag --draft --title "SE Suite WebViewer $version" @noteArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

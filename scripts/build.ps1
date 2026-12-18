@@ -13,6 +13,7 @@ param([switch]$Console, [string]$OutputPath = "dist\SE Suite WebViewer.exe")
 $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path $PSScriptRoot -Parent
 Set-Location $ProjectRoot
+& "$PSScriptRoot\install-dependencies.ps1"
 & "$PSScriptRoot\build-icon.ps1"
 
 if (-not (Get-Command ruby -ErrorAction SilentlyContinue)) {
@@ -40,9 +41,12 @@ $files = @("app.rb") +
     @("vendor\WebView2Loader.dll", "icon.ico", "config.json", "release.json", "packaging\Update.ps1", "packaging\Common.ps1")
 $files += Get-ChildItem edge-extension, firefox-extension -File | ForEach-Object { $_.FullName.Substring($ProjectRoot.Length + 1) }
 if (Test-Path -LiteralPath 'vendor\SESuiteSessionHost.exe') { $files += 'vendor\SESuiteSessionHost.exe' }
+if (Test-Path -LiteralPath 'vendor\SESuiteMCP.exe') { $files += 'vendor\SESuiteMCP.exe' }
+if (Test-Path -LiteralPath 'vendor\SESuiteMCPLauncher.exe') { $files += 'vendor\SESuiteMCPLauncher.exe' }
 
 # (o OCRAN não leva o fiddle.so-assembly.manifest; o app.rb o recria ao iniciar)
 $opts = @("--icon", "icon.ico", "--output", $exe, "--no-lzma")
+$opts += '--gem-all=pdf-reader,afm,hashery,ttfunk,Ascii85'
 $metadata = Get-Content -LiteralPath 'release.json' -Raw -Encoding UTF8 | ConvertFrom-Json
 $opts += @('--set-file-version', ($metadata.version + '.0'), '--set-product-version', ($metadata.version + '.0'),
     '--set-version-string', 'ProductName', 'SE Suite WebViewer',

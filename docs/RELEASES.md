@@ -18,8 +18,8 @@ Depois de salvar o endereço, o WebViewer é iniciado. Nas aberturas seguintes, 
 configuração existente permite entrar diretamente no aplicativo. O pacote público não
 contém endereço de organização. O app aceita a raiz ou o link de login, salva a base em
 `site.local.json` e usa esse valor nos menus e na ponte de sessão. A tela pode ser reaberta
-por **Configurações > Geral** (botão **Configurações** na barra superior). Uma troca de servidor exige fechar todas
-as janelas e reabrir, preservando o escopo da sessão que já estava em uso.
+por **Configurações > Geral** (botão **Configurações** na barra superior). Uma troca de servidor exige
+encerrar o app em **Sair**, no menu do ícone da bandeja, e reabrir, preservando o escopo da sessão que já estava em uso.
 
 Ao abrir o `SESuite-WebViewer-Setup.exe`, um assistente pergunta a **pasta de instalação**
 (padrão `%LOCALAPPDATA%\Programs\SE Suite WebViewer`; **Procurar...** cria a subpasta
@@ -74,7 +74,7 @@ e são mantidas pelas atualizações.
 
 O instalador copia o padrão somente se `config.json` ainda não existir. Atualizações não
 sobrescrevem customizações, sessão ou logs. Novas opções ausentes no config usam os padrões
-do app. Para migrar de uma cópia portátil, feche o app e copie seu `config.json`,
+do app. Para migrar de uma cópia portátil, encerre o app (**Sair** na bandeja) e copie seu `config.json`,
 `site.local.json`, `config.local.json`, `browser_data` e, se desejar, `logs` para a raiz acima
 antes de abrir o instalado. Os arquivos locais são opcionais quando ainda não existirem.
 
@@ -90,7 +90,7 @@ Um bloqueio de arquivo impede duas instalações simultâneas.
 O resultado fica em `update-status.json`; a verificação manual mostra uma mensagem.
 `"Check Updates": false` no config instalado desativa a consulta automática.
 Versões anteriores são conservadas para não remover executáveis em uso. Para voltar
-manualmente, feche o app e coloque em `current.txt` a versão desejada que ainda exista
+manualmente, encerre o app (**Sair** na bandeja) e coloque em `current.txt` a versão desejada que ainda exista
 em `versions`. A versão seguinte só será instalada depois de uma nova confirmação.
 
 O SHA-256 detecta corrupção e inconsistência dos arquivos; ele não é uma assinatura
@@ -168,6 +168,7 @@ pré-lançamento. O atualizador passa a enxergá-la após a publicação. Os arq
 
 1. Atualize a versão, por exemplo `1.6.0`, em `release.json`, nos dois `manifest.json`
    de extensão e em `EXTENSION_VERSION` de `lib/session_bridge.rb`. O build exige que coincidam.
+   Escreva as notas em `docs/releases/v1.6.0.md`; o workflow as usa no rascunho.
 2. Envie as alterações para `main` e crie/envie a tag correspondente, por exemplo `v1.6.0`.
 3. Aguarde o workflow e publique o rascunho com todos os anexos.
 
