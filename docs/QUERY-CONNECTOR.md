@@ -18,7 +18,7 @@ Implementação baseada nas requisições do log de 21/12/2026 e conferida contr
 
 Identificador e título da DC010 permanecem disponíveis. O log também contém pesquisa de pessoas por `quickSearch`, usada por `pesquisar_usuarios`. O filtro por iniciadores aceita os códigos dessa pesquisa. A árvore `categories/106?type=process` fornece modelos e grupos para `listar_modelos_workflow`; códigos não são fixados à instalação usada no teste.
 
-A rota observada da DC010 usa o produto 87 e a da WF022 usa o produto 106. O adaptador reconhece a rota de cada tela sem herdar filtros ou colunas da interface. Sem navegação observada, usa as rotas padrão do adaptador (DC010: 73/1100350; WF022: 106/201206302).
+A rota observada da DC010 usa o produto 87 e a da WF022 usa o produto 106. O adaptador reconhece a rota de cada tela sem herdar filtros ou colunas da interface. Sem navegação observada, usa as rotas padrão do adaptador (DC010: 87/1100350; WF022: 106/201206302). O módulo/atalho de documentos usa o produto 73, mas isso não define o controlador da consulta: no servidor validado, `73/1100350/search` aceitava a busca e `73/1100350/extra-fields` retornava 403. A rota de consulta correta é usada desde a inicialização, inclusive em segundo plano.
 
 ## Chamadas
 

@@ -49,7 +49,7 @@ class QueryConnectorTest < Minitest::Test
     assert_equal({ field: "fgStatus", filter: [{ operator: "in", value: [1, 2, 3, 6] }] }, filters[1])
     assert_equal({ field: "recentlyCreated", filter: [{ operator: "bt", unixDate: [1796526000000, 1797822000000] }] }, filters[2])
     assert_equal "server-query-handle", @requests[2][1]["x-request-fingerprint"]
-    assert_equal "/machete/defaultframe/73/1100350/extra-fields", @requests[2][0].path
+    assert_equal "/machete/defaultframe/87/1100350/extra-fields", @requests[2][0].path
     row = result[:data][:documentos].first
     assert_equal "Autora", row[:autor]
     assert_equal "Revisora", row[:autor_revisao]
@@ -158,15 +158,43 @@ class QueryConnectorTest < Minitest::Test
   end
 
   def test_route_observation_is_scoped_and_never_inherits_ui_filters
-    @engine.observe("url" => "https://suite.test/machete/defaultframe/87/1100350/search", "headers" => {}, "postData" => '{"filters":[{"field":"ignored"}]}')
+    @engine.observe("url" => "https://suite.test/machete/defaultframe/73/1100350/search", "headers" => {}, "postData" => '{"filters":[{"field":"ignored"}]}')
     enqueue([], nil)
     assert @engine.call("pesquisar_documentos")[:ok]
-    assert_equal "/machete/defaultframe/87/1100350/search", @requests.last[0].path
+    assert_equal "/machete/defaultframe/73/1100350/search", @requests.last[0].path
     assert_empty @requests.last[2][:filters]
     @origin = "https://other.test"
     enqueue([], nil)
     assert @engine.call("pesquisar_documentos")[:ok]
-    assert_equal "/machete/defaultframe/73/1100350/search", @requests.last[0].path
+    assert_equal "/machete/defaultframe/87/1100350/search", @requests.last[0].path
+  end
+
+  def test_fresh_dc010_engine_uses_the_query_controller_before_any_screen_is_observed
+    # The old route accepted /search, then rejected /extra-fields: a successful
+    # preflight alone did not reveal that the document module was the wrong controller.
+    @engine = DC010::Engine.new(origin: -> { @origin }, cookies: ->(*) { "session=fake" },
+      transport: ->(uri, headers, body) {
+        @requests << [uri, headers, body]
+        if uri.path.end_with?("/extra-fields")
+          uri.path.include?("/87/1100350/") ? json([{ "cdDocument" => 12, "nmCreatedBy" => "Autora" }]) : [403, {}, "denied"]
+        else
+          json({ "results" => [document], "nextPageOffset" => nil }, fingerprint: "server-query-handle")
+        end
+      })
+    result = @engine.call("pesquisar_documentos", "identificador" => "POP-01")
+    assert result[:ok], result.inspect
+    assert result[:data][:metadados_complementares]
+    assert_equal "Autora", result[:data][:documentos].first[:autor]
+    assert_equal ["/machete/defaultframe/87/1100350/search", "/machete/defaultframe/87/1100350/search", "/machete/defaultframe/87/1100350/extra-fields"], @requests.map { |request| request[0].path }
+  end
+
+  def test_identifier_suffix_is_not_silently_removed_or_interpreted_as_revision
+    enqueue([], nil)
+    result = @engine.call("pesquisar_documentos", "identificador" => "POP-01/02")
+    assert result[:ok], result.inspect
+    assert_empty result[:data][:documentos]
+    assert_equal "POP-01/02", @requests[1][2][:filters].first[:filter].first[:value]
+    assert_equal 2, @requests.size
   end
 
   def test_invalid_dates_and_ambiguous_nested_filters_are_rejected

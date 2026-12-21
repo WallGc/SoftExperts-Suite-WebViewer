@@ -2,7 +2,7 @@ require "json"
 require_relative "ai_bridge"
 
 module SuiteMCP
-  VERSION = "1.10.0"
+  VERSION = "1.10.1"
   def self.tool(name, description, properties = {}, required = [])
     { name: name, description: description, inputSchema: { type: "object", properties: properties, required: required, additionalProperties: false },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }

@@ -70,7 +70,10 @@ module DC010
       @bound_origin = origin
       @headers, @fields = {}, { responsavel: "nmAuthor" }
       @columns = SEARCH_COLUMNS
-      @search_paths = { documentos: "/machete/defaultframe/73/1100350/search", workflows: "/machete/defaultframe/106/201206302/search" }
+      # DC010's query controller belongs to 87. The document module/shortcut uses 73,
+      # but its query route can search successfully and then deny /extra-fields.
+      # Use the actual query route from the first call, without depending on an open tab.
+      @search_paths = { documentos: "/machete/defaultframe/87/1100350/search", workflows: "/machete/defaultframe/106/201206302/search" }
       @observed_prefix = nil
     end
 
