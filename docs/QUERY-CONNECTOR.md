@@ -80,13 +80,27 @@ O filtro de criação funciona mesmo sem essa data na projeção. `newTimestamp`
 
 O iniciador pode ser diferente do responsável por uma atividade. O campo `revision` da WF022 contém a **situação da revisão**, e não uma versão textual do modelo; o identificador interno `cdRevision` não é apresentado como versão. O SLA detalhado veio nulo nas amostras inspecionadas e ainda não recebe uma projeção própria.
 
-Os detalhes vêm da segunda chamada de consulta, usando o `X-Request-Fingerprint` recebido do servidor na primeira chamada. As linhas são reunidas pelo identificador, não pela posição. O cabeçalho nunca é fabricado, reaproveitado entre pesquisas ou exposto ao modelo. Também não são expostos URLs, comandos, parâmetros cifrados de anexos ou permissões de execução de atividades. Falha de sessão ou de permissão nessa etapa interrompe a resposta.
+Os detalhes vêm da segunda chamada de consulta, usando o `X-Request-Fingerprint` recebido do servidor na primeira chamada. As linhas são reunidas pelo identificador, não pela posição. O cabeçalho nunca é fabricado, reaproveitado entre pesquisas ou exposto ao modelo. Também não são expostos URLs, comandos, parâmetros cifrados de anexos ou permissões de execução de atividades. Falha de sessão nessa etapa interrompe a resposta. Se o servidor negar somente essa chamada (403), os registros já autorizados pela pesquisa são entregues com `metadados_complementares: false` e `aviso_metadados`; uma negativa na própria pesquisa continua retornando `ACCESS_DENIED`.
 
 Cada workflow entrega até 100 atividades da resposta consultada, com `total_atividades` e `atividades_truncadas`. Isso não representa o histórico completo. Respostas grandes demais pedem redução do limite ou refinamento da pesquisa. `metadados_complementares` indica se todas as linhas receberam a segunda consulta; sem ela, os campos que dependem dessa chamada podem ficar vazios.
 
+## Formulário e anexos do workflow
+
+`ler_formulario_workflow` recebe o identificador (`CM 00123-26`, `IMPACTO 00456-26`) e segue os pedidos da ação "Abrir dados" da WF022, sempre em visualização (`typeScreen=1`): tela do workflow, formulários, tabelas do formulário e grade da aba Anexo. Nenhuma ação de salvar, executar atividade ou enviar arquivo é usada. O mesmo caminho atende CM, avaliação de impacto e processo suporte, porque não depende do modelo. `relacionados` traz os workflows que citam o identificador no título.
+
+`ler_anexo_workflow` recebe o `anexo_ref` dessa resposta, pede ao Suite a cópia temporária de leitura (a mesma do clique no anexo) e extrai o texto. Códigos internos dos anexos não são expostos.
+
+Nos campos de lista, a página traz só o código da opção; o texto vem da mesma consulta que a tela faz (`form_combobox_rpc.php`). `baixar_arquivo` com `anexo_ref` salva o anexo no computador.
+
+O leitor não executa os scripts da página: valores calculados no navegador podem faltar e campos ocultos por regra do formulário podem aparecer. Cada tabela traz a primeira página de registros. Para ajustar o leitor a uma tela diferente, `ruby app.rb --map-workflow` grava as páginas lidas em `logs/mapa-wf022`; elas contêm dados da organização e devem ser apagadas depois.
+
+## Planilhas
+
+As abas são lidas na ordem e com o nome da planilha, células vazias são ignoradas e datas saem como `AAAA-MM-DD`. Acima de 2 milhões de caracteres o texto é cortado com aviso, em vez de falhar. `busca`, em `ler_arquivo` e `ler_anexo_workflow`, devolve só as linhas com o termo, procurando no arquivo inteiro.
+
 ## Limites e próxima ampliação
 
-A WF022 oferece contexto útil de acompanhamento, mas esta implementação não lê formulários, histórico, comentários nem o conteúdo dos anexos do workflow. A leitura de arquivos continua disponível para documentos DC010. Para acrescentar esses dados da WF022, o próximo registro útil é abrir um workflow e consultar suas abas de formulário, histórico e anexos, para identificar os endpoints e suas permissões de leitura. Da mesma forma, a data de criação exata e a versão do modelo exigem uma fonte que devolva esses campos explicitamente.
+A WF022 oferece contexto útil de acompanhamento, mas esta implementação não lê histórico nem comentários do workflow. Para acrescentá-los, o próximo registro útil é abrir um workflow e consultar essas abas, para identificar os endpoints e suas permissões de leitura. Da mesma forma, a data de criação exata e a versão do modelo exigem uma fonte que devolva esses campos explicitamente.
 
 ## Validação
 

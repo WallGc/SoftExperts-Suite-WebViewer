@@ -17,7 +17,7 @@ Requer **Windows 10/11 x64**, **Microsoft Edge WebView2** e **SE Suite 3.0.x**. 
 - **Abas e painéis:** visualize até três páginas lado a lado.
 - **Modo FAST:** leia documentos no aplicativo, baixe os originais e exporte Word para PDF, conforme as permissões do SE Suite.
 - **Atalhos:** personalize os links; use `Ctrl+1…9` na aba atual ou `Ctrl+Alt+1…9` em uma nova aba.
-- **Claude e ChatGPT:** consulte documentos da DC010 e workflows da WF022 em segundo plano, com filtros e metadados, verificando a sessão a cada operação. A leitura de arquivos está disponível para documentos DC010.
+- **Claude e ChatGPT:** consulte documentos da DC010 e workflows da WF022 em segundo plano, com filtros e metadados, verificando a sessão a cada operação. Leia arquivos da DC010, formulários e anexos da WF022 e, quando pedir, baixe o original ou o PDF.
 - **Bandeja:** mantenha o conector ativo ao fechar a janela e clique no ícone para voltar.
 - **Atualizações:** receba o aviso no aplicativo e confirme quando quiser instalar.
 

@@ -4,6 +4,7 @@ gem "ttfunk", "= 1.7.0"
 gem "pdf-reader", "= 2.16.0"
 require "pdf/reader"
 require_relative "reader_archive"
+require_relative "spreadsheet_text"
 
 # Text extraction only: macros, formulas, hyperlinks and embedded objects never execute.
 module DocumentText
@@ -37,7 +38,34 @@ module DocumentText
     end
   end
 
-  def extract(path)
+  # Linhas com o termo (sem diferenciar acentos e maiúsculas), com a aba/página e, em planilhas,
+  # a linha de títulos. Devolve [texto, ocorrências].
+  def search(text, term)
+    wanted = fold(term)
+    output, count, section, header, best, seen, previous, sheet = +"", 0, nil, nil, 0, 0, nil, false
+    text.each_line(chomp: true) do |line|
+      if line.match?(/\A\[(?:Planilha: |Página \d)/)
+        section, header, best, seen, previous, sheet = line, nil, 0, 0, nil, line.start_with?("[Planilha")
+        next
+      end
+      header, best = line, line.count("\t") if sheet && (seen += 1) <= 15 && line.count("\t") > best
+      if fold(line).include?(wanted)
+        count += 1
+        next if output.size > LIMIT
+        output << "#{section}\n" if section
+        output << "Títulos prováveis: #{header}\n" if section && header && header != line
+        section = nil
+        output << "#{previous}\n" if !sheet && previous && !fold(previous).include?(wanted)
+        output << line << "\n"
+      end
+      previous = line unless line.strip.empty?
+    end
+    [output, count]
+  end
+
+  def fold(text) = text.unicode_normalize(:nfd).gsub(/\p{Mn}/, "").downcase
+
+  def extract(path, limit: LIMIT)
     check_size(path)
     ext = File.extname(path).downcase
     text = case ext
@@ -57,25 +85,15 @@ module DocumentText
                  texts(xml(entries[name]), "//*[local-name()='t']")
                end.join("\n\n")
              else
-               strings = entries["xl/sharedStrings.xml"] ? REXML::XPath.match(xml(entries["xl/sharedStrings.xml"]), "//*[local-name()='si']").map { |si| texts(si, ".//*[local-name()='t']") } : []
-               entries.keys.grep(%r{\Axl/worksheets/sheet\d+\.xml\z}).sort_by { |name| name[/\d+/].to_i }.map do |name|
-                 lines = REXML::XPath.match(xml(entries[name]), "//*[local-name()='row']").map do |row|
-                   REXML::XPath.match(row, "./*[local-name()='c']").map do |cell|
-                     value = texts(cell, "./*[local-name()='v']")
-                     value = strings[value.to_i].to_s if cell.attributes["t"] == "s"
-                     value = texts(cell, ".//*[local-name()='t']") if cell.attributes["t"] == "inlineStr"
-                     "#{cell.attributes['r']}: #{value}"
-                   end.join("\t")
-                 end
-                 "[#{name}]\n#{lines.join("\n")}"
-               end.join("\n\n")
+               content, complete = SpreadsheetText.extract(entries, limit: limit - 200)
+               complete ? content : "#{content}\n[Planilha maior que o limite de leitura: as linhas seguintes não foram extraídas. Use busca para localizar um registro.]"
              end
            when ".txt", ".csv", ".tsv"
              bytes = File.binread(path)
              bytes.force_encoding("UTF-8").valid_encoding? ? bytes : bytes.force_encoding("Windows-1252").encode("UTF-8", invalid: :replace, undef: :replace)
            else raise "Formato #{ext} ainda não tem extração de texto."
            end
-    raise "Texto excede o limite de leitura." if text.size > LIMIT
+    raise "Texto excede o limite de leitura." if text.size > limit
     text.encode("UTF-8", invalid: :replace, undef: :replace).delete("\u0000")
   end
 end

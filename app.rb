@@ -154,11 +154,19 @@ logger = CdpLogger.new(port: port, log: log, hook_js: hook_js, on_ready: lambda 
   end
 })
 cookies = ->(url) { logger.cookie_header(url) }
+# --map-workflow: guarda em logs/mapa-wf022 as páginas que o conector lê, para ajustar o leitor.
+workflow_map = if ARGV.include?("--map-workflow")
+  map_dir = File.join(BASE_DIR, "logs", "mapa-wf022")
+  lambda do |name, body|
+    FileUtils.mkdir_p(map_dir)
+    File.write(File.join(map_dir, "#{Time.now.strftime('%H%M%S%L')}-#{name}.html"), body, encoding: "UTF-8")
+  end
+end
 app.ai_engine = DC010::Engine.new(origin: -> { SuiteSite.origin }, cookies: cookies,
   asset_prefix: -> { SuiteSite.compatibility&.dig(:asset_prefix) },
   session_cookies: -> { logger.session_cookie_header(SuiteSite.homepage) },
   documents: DC010::Documents.new(origin: -> { SuiteSite.origin }, cookies: cookies,
-    log: ->(message) { log.line("IA-LEITOR", "--", message) }))
+    log: ->(message) { log.line("IA-LEITOR", "--", message) }, capture: workflow_map))
 logger.request_observer = ->(request) { app.ai_engine.observe(request) }
 begin
   ai_bridge = AiBridge::Server.new(engine: app.ai_engine).start

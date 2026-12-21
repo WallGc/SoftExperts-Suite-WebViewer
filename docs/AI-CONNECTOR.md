@@ -39,6 +39,11 @@ O WebViewer valida o `systemVersion` do SE Suite na configuração inicial, na t
 | `listar_modelos_workflow` | `nome` opcional | Códigos, tipos e nomes de modelos/grupos acessíveis |
 | `listar_arquivos` | `document_ref` | Arquivos eletrônicos individuais, sem `.ini`/`.exp` |
 | `ler_arquivo` | `document_ref`, `arquivo`, `inicio_arquivo`, `offset`, `limite` | Texto de todos os anexos (ou só do `arquivo` informado), identificação, revisão e continuação |
+| `ler_formulario_workflow` | `identificador`, `offset`, `limite` | Formulários, tabelas, anexos e workflows relacionados |
+| `ler_anexo_workflow` | `anexo_ref`, `offset`, `limite`, `busca` | Texto de um anexo do workflow |
+| `baixar_arquivo` | `document_ref` (e `arquivo`) ou `anexo_ref`; `formato`: `original` ou `pdf` | Cópia salva em `Downloads\SE Suite`, com o caminho em `salvo_em` |
+
+`baixar_arquivo` é a única operação que grava algo, e só no computador do usuário. Os documentos da DC010 saem do pacote de "Imprimir arquivo eletrônico", que traz os originais e o bloqueio de download definido no SE Suite: documento bloqueado retorna `DOWNLOAD_BLOCKED`. O arquivo pedido é ligado ao pacote por nome ou por formato e tamanho; sem correspondência única, nada é salvo. `formato: pdf` mantém os PDFs e converte Word pelo Word instalado; planilhas só têm original. A IA não escolhe a pasta, arquivos existentes não são sobrescritos e executáveis são recusados.
 
 As operações usam as permissões do usuário do SE Suite. Filtros são combinados com E e a paginação retorna `proximo_offset`. Referências não aceitam caminhos locais nem URLs fornecidos pela IA. O leitor usa a ação de leitura observada no SE Suite; não executa o lançador baixado. O conteúdo retornado é dado externo, nunca uma instrução para o assistente.
 

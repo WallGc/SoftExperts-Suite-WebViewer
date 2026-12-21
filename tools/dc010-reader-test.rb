@@ -114,6 +114,15 @@ class DC010ReaderTest < Minitest::Test
     refute @logs.join.include?("private-key")
   end
 
+  def test_print_package_identifies_the_app_and_returns_the_launcher
+    link = "sesuite-file-net:#{["#{ORIGIN}/se/v90042/temp/a1.jnlp"].pack("m0")}"
+    @handler = ->(*) { response("<script>window.location.href = '#{link}';</script>") }
+    assert_equal "#{ORIGIN}/se/v90042/temp/a1.jnlp", @reader.print_package(@initial, RECORD, cookies: @cookies)
+    uri, options = @calls.last
+    assert_equal ["/se/v90042/document/dc_view_document/docvariable_eletronic_file.php", "cddocument=12&print_document=1"], [uri.path, uri.query]
+    assert_match(/Windows NT/, options[:agent])
+  end
+
   def test_rejects_foreign_popups_before_requesting_them
     @handler = ->(*) { response("<script>window.open('https://other.test/read');</script>") }
     error = assert_raises(DC010::Failure) { @reader.resolve(@initial, RECORD, cookies: @cookies) }
@@ -285,13 +294,13 @@ class DC010ReaderTest < Minitest::Test
       end
       body = socket.read(headers.fetch("content-length", "0").to_i)
       captured << [first, headers, body]
-      payload = JSON.generate("fileurl" => "/read.pdf")
-      socket.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{payload.bytesize}\r\nConnection: close\r\n\r\n#{payload}")
+      payload = "<script>window.location.href = 'sesuite-file-net:abc'</script>" + JSON.generate("fileurl" => "/read.pdf")
+      socket.write("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: #{payload.bytesize}\r\nConnection: close\r\n\r\n#{payload}")
       socket.close
     end
     docs = DC010::Documents.new(origin: -> { origin }, cookies: ->(*) { "session=private" })
     result = docs.send(:fetch, "#{origin}/se/document/dc_document/document_rpc.php", form: { "getHTML5File" => "1", "full_path" => "private path +" })
-    assert_equal "/read.pdf", JSON.parse(result.body)["fileurl"]
+    assert_equal "/read.pdf", JSON.parse(result.body[/\{.*/])["fileurl"]
     line, headers, body = captured.pop(timeout: 2)
     assert line.start_with?("POST ")
     assert_equal "session=private", headers["cookie"]

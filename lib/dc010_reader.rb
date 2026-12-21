@@ -12,8 +12,20 @@ module DC010
     FORM_KEYS = %w[cddocument cdrevision watermark full_path cdfile nmtitle action auditUrl fglanguage parmPHPserver].freeze
     PDF_KEYS = %w[full_path cdfile converted nosession cdrevision cddocument save_permission print_permission fglanguage].freeze
 
+    AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SESuiteWebViewer"
+
     def initialize(fetch:, log:)
       @fetch, @log = fetch, log
+    end
+
+    # Mesmo pedido do botão "Imprimir arquivo eletrônico": o Suite entrega um pacote com os originais.
+    # Quem decide se o usuário pode é o servidor, que só monta o lançador para um navegador do Windows.
+    def print_package(url, record, cookies:)
+      uri = URI.join(url, url.to_s[%r{/se/v\d+/}].to_s + "document/dc_view_document/docvariable_eletronic_file.php")
+      uri.query = URI.encode_www_form(cddocument: record["cdDocument"], print_document: 1)
+      response = request(uri, cookies, agent: AGENT)
+      jnlp = launcher(decode_html(response)) if response["content-type"].to_s.include?("html")
+      jnlp or raise Failure.new("DOWNLOAD_UNAVAILABLE", "O SE Suite não liberou o arquivo original deste documento. Verifique se a opção Imprimir arquivo eletrônico está disponível para você.", state: "active")
     end
 
     def resolve(url, record, cookies:, listing: false, index: 0)
@@ -85,8 +97,8 @@ module DC010
 
     private
 
-    def request(uri, cookies, form: nil)
-      response = @fetch.call(uri.to_s, cookie: cookies.call(uri.to_s), **(form ? { form: form } : {}))
+    def request(uri, cookies, form: nil, agent: nil)
+      response = @fetch.call(uri.to_s, cookie: cookies.call(uri.to_s), **{ form: form, agent: agent }.compact)
       @log.call("#{form ? 'POST' : 'GET'} #{uri.path} HTTP #{response.code}; #{response.body.to_s.bytesize} bytes")
       response
     end

@@ -36,6 +36,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/query-connector-test.rb
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/workflow-reader-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby tools/download-test.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/settings-query-test.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ruby tools/dc010-reader-test.rb

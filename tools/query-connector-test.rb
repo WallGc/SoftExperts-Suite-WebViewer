@@ -124,15 +124,34 @@ class QueryConnectorTest < Minitest::Test
     refute result.key?(:data)
   end
 
-  def test_expiry_or_denial_during_enrichment_returns_no_data
-    [401, 403].each do |status|
-      enqueue([workflow])
-      @responses << [status, { "content-type" => "application/json" }, "{}"]
-      result = @engine.call("pesquisar_workflows")
-      assert_equal status == 401 ? "SESSION_EXPIRED" : "ACCESS_DENIED", result.dig(:error, :code)
-      refute result.key?(:data)
-      assert_equal status == 401, result[:session][:login_required]
+  def test_expiry_during_enrichment_returns_no_data
+    enqueue([workflow])
+    @responses << [401, { "content-type" => "application/json" }, "{}"]
+    result = @engine.call("pesquisar_workflows")
+    assert_equal "SESSION_EXPIRED", result.dig(:error, :code)
+    refute result.key?(:data)
+    assert result[:session][:login_required]
+  end
+
+  def test_denied_enrichment_keeps_the_authorized_search_results
+    { "pesquisar_documentos" => [document, :documentos, "POP-01"], "pesquisar_workflows" => [workflow, :workflows, "CM 001-26"] }.each do |tool, (row, key, id)|
+      enqueue([row])
+      @responses << [403, { "content-type" => "text/html" }, "denied"]
+      result = @engine.call(tool)
+      assert result[:ok], result.inspect
+      assert_equal [id], result[:data][key].map { |record| record[:identificador] }
+      refute result[:data][:metadados_complementares]
+      assert_includes result[:data][:aviso_metadados], "negou"
+      assert_equal "active", result[:session][:state]
+      assert_empty @responses
     end
+  end
+
+  def test_denied_search_still_returns_no_data
+    @responses.concat([json([]), [403, {}, "denied"]])
+    result = @engine.call("pesquisar_workflows")
+    assert_equal "ACCESS_DENIED", result.dig(:error, :code)
+    refute result.key?(:data)
   end
 
   def test_server_next_offset_wins_over_page_length

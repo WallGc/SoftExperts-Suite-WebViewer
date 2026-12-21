@@ -105,7 +105,7 @@ def main():
             assert len(output) == 4
             assert output[0]["result"]["serverInfo"]["name"] == "sesuite-webviewer"
             names = {tool["name"] for tool in output[1]["result"]["tools"]}
-            assert {"verificar_sessao", "pesquisar_documentos", "pesquisar_workflows", "pesquisar_usuarios", "listar_modelos_workflow", "listar_arquivos", "ler_arquivo"} == names
+            assert {"verificar_sessao", "pesquisar_documentos", "pesquisar_workflows", "pesquisar_usuarios", "listar_modelos_workflow", "ler_formulario_workflow", "ler_anexo_workflow", "listar_arquivos", "ler_arquivo", "baixar_arquivo"} == names
             for response in output[2:]:
                 assert response["result"]["isError"]
                 assert response["result"]["structuredContent"]["session"]["login_required"]
@@ -115,7 +115,7 @@ def main():
             assert not thread.is_alive()
             assert not errors, errors
             assert calls == ["hello", "verificar_sessao", "pesquisar_documentos"], calls
-            print("PASSOU: MCP interativo com stdin aberto, sete ferramentas, sessao expirada e STDIO sem saida extra.")
+            print("PASSOU: MCP interativo com stdin aberto, dez ferramentas, sessao expirada e STDIO sem saida extra.")
     finally:
         server.close()
 

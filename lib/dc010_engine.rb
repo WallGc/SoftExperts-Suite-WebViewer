@@ -22,6 +22,8 @@ module DC010
   class Engine
     include QueryOperations
     SEARCH_PATH = SessionContext::SEARCH_PATH
+    WORKFLOW_TOOLS = %w[pesquisar_workflows pesquisar_usuarios listar_modelos_workflow ler_formulario_workflow ler_anexo_workflow].freeze
+    READ_TOOLS = %w[listar_arquivos ler_arquivo ler_formulario_workflow ler_anexo_workflow].freeze
     COLUMNS = %w[cdDocument cdRevision idDocument nmTitle idRevision nmFile files nmCreatedBy nmRevisionCreator dtDocument].freeze
     AUTH_HEADERS = SessionContext::AUTH_HEADERS
     MAX_RESPONSE = 16 * 1024 * 1024
@@ -51,7 +53,7 @@ module DC010
             QueryFilters.keys(arguments, %w[consulta])
             QueryFilters.invalid("Consulta inválida.") unless arguments["consulta"].nil? || %w[documentos workflows].include?(arguments["consulta"])
           end
-          resource = %w[pesquisar_workflows pesquisar_usuarios listar_modelos_workflow].include?(name) || (name == "verificar_sessao" && arguments["consulta"] == "workflows") ? :workflows : :documentos
+          resource = WORKFLOW_TOOLS.include?(name) || (name == "baixar_arquivo" && arguments.key?("anexo_ref")) || (name == "verificar_sessao" && arguments["consulta"] == "workflows") ? :workflows : :documentos
           context = context_snapshot(resource)
           raise Failure.new("SITE_NOT_CONFIGURED", "Configure o endereço do SE Suite no WebViewer para usar a conexão.", state: "not_ready") unless context
           initial_scope = authentication_scope(context)
@@ -62,12 +64,15 @@ module DC010
                  when "pesquisar_workflows" then search_workflows(context, arguments)
                  when "pesquisar_usuarios" then search_users(context, arguments)
                  when "listar_modelos_workflow" then workflow_models(context, arguments)
+                 when "ler_formulario_workflow" then read_workflow(context, arguments)
+                 when "ler_anexo_workflow" then documents.workflow_file(attachment_record(arguments, context), arguments, authorization: context.dig(:headers, "authorization"))
+                 when "baixar_arquivo" then download_file(context, arguments)
                  when "listar_arquivos" then documents.list(record(arguments, context), authorization: context.dig(:headers, "authorization"))
                  when "ler_arquivo" then documents.read(record(arguments, context), arguments, authorization: context.dig(:headers, "authorization"))
                  else raise Failure.new("UNKNOWN_TOOL", "Operação desconhecida.", state: "active")
                  end
           # A long conversion/read must not return cached content after the session expires.
-          preflight(context_snapshot(resource) || context) if %w[listar_arquivos ler_arquivo].include?(name)
+          preflight(context_snapshot(resource) || context) if READ_TOOLS.include?(name)
           if authentication_scope(context_snapshot(resource) || context) != initial_scope
             @references.clear
             raise Failure.new("SESSION_CHANGED", "A autenticação mudou durante a consulta. Pesquise novamente.", state: "active")
@@ -161,7 +166,9 @@ module DC010
 
     def record(arguments, context)
       ref = arguments["document_ref"]
-      row = @references[ref] or raise Failure.new("INVALID_REFERENCE", "Pesquise o documento novamente para obter uma referência atual.", state: "active")
+      row = @references[ref]
+      row = nil if row&.key?("file") # referência de anexo de workflow
+      row or raise Failure.new("INVALID_REFERENCE", "Pesquise o documento novamente para obter uma referência atual.", state: "active")
       context[:view_prefix] ? row.merge("view_prefix" => context[:view_prefix]) : row
     end
 

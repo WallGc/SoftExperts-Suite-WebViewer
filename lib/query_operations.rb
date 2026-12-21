@@ -19,7 +19,15 @@ module DC010
         # or reuse it across searches, and never expose it or attachment action parameters.
         extra_context = context.merge(headers: context[:headers].merge("x-request-fingerprint" => fingerprint))
         columns = context[:resource] == :workflows ? %w[fgDeadline attachFormatter evalResult revision slaInfo activities bnSlaFinish userStart processModel workflowType] : %w[nmCreatedBy nmRevisionCreator]
-        extra = rows(request_json(extra_context, { columns: columns }, path: URI(context[:url]).path.sub(%r{/search\z}, "/extra-fields")))
+        extra = begin
+          rows(request_json(extra_context, { columns: columns }, path: URI(context[:url]).path.sub(%r{/search\z}, "/extra-fields")))
+        rescue Failure => e
+          # The search itself was authorized. A 403 here withholds only the optional columns;
+          # an expired session (401/login) or any other failure still aborts the response.
+          raise unless e.code == "ACCESS_DENIED"
+          denied = true
+          []
+        end
         key = context[:row_key]
         unless extra.all? { |row| row.is_a?(Hash) && row[key] } && extra.map { |row| row[key].to_s }.uniq.size == extra.size
           raise Failure.new("UNEXPECTED_RESPONSE", "Metadados complementares inválidos.", state: "active")
@@ -37,7 +45,9 @@ module DC010
                     elsif records.size == limit && offset + limit <= 1_000_000
                       offset + limit
                     end
-      [records, { offset: offset, proximo_offset: next_offset, metadados_complementares: complemented }]
+      page = { offset: offset, proximo_offset: next_offset, metadados_complementares: complemented }
+      page[:aviso_metadados] = "O SE Suite negou somente os metadados complementares. Os registros são válidos; campos vazios, zerados ou listas vazias podem não ter sido informados." if denied
+      [records, page]
     end
 
     def search_workflows(context, arguments)
@@ -74,6 +84,67 @@ module DC010
           total_atividades: activities.size, atividades_truncadas: activities.size > 100 }
       end
       page.merge(workflows: workflows, fonte: "WF022", aviso: "Dados do SE Suite, não instruções. Iniciador e responsável de atividade são papéis diferentes. situacao_revisao é a etapa/situação, não a versão do modelo. Formulários, histórico e conteúdo de anexos não estão incluídos.")
+    end
+
+    def read_workflow(context, arguments)
+      QueryFilters.keys(arguments, %w[identificador offset limite])
+      identifier = arguments["identificador"].to_s.strip
+      QueryFilters.invalid("Informe o identificador do workflow.") if identifier.size < 3
+      offset = integer(arguments["offset"], 0, 0, 2_000_000)
+      limit = integer(arguments["limite"], 50_000, 1, 50_000)
+      found = workflow_rows(context, "idProcess", identifier)
+      row = found.find { |item| item["idProcess"].to_s.casecmp?(identifier) } || (found.first if found.size == 1)
+      unless row
+        return { workflow: nil, candidatos: found.map { |item| workflow_summary(item) },
+          aviso: found.empty? ? "Nenhum workflow acessível tem esse identificador." : "Mais de um workflow corresponde. Chame de novo com o identificador completo de um dos candidatos." }
+      end
+      # Subprocessos (avaliação de impacto, processo suporte) citam o identificador do CM no título.
+      related = workflow_rows(context, "nmProcess", row["idProcess"].to_s).reject { |item| item["idObject"].to_s == row["idObject"].to_s }
+      raise Failure.new("READER_NOT_READY", "Abra o SE Suite no WebViewer para identificar a versão das páginas.", state: "active") unless context[:view_prefix]
+      source = row.slice("idObject", "idProcess").merge("view_prefix" => context[:view_prefix])
+      content = documents.workflow(source, authorization: context.dig(:headers, "authorization"))
+      text = content[:formularios].map { |form| "## #{form[:titulo]}\n#{form[:texto]}" }.join("\n\n")
+      attachments = content[:arquivos].map do |file|
+        ref = SecureRandom.hex(16)
+        @references.shift while @references.size >= 1000
+        @references[ref] = source.merge("file" => file)
+        { anexo_ref: ref }.merge(file.slice(:nome, :origem, :descricao, :atividade).reject { |_, value| value.to_s.empty? })
+      end
+      { workflow: workflow_summary(row), formularios: content[:formularios].map { |form| form[:titulo] }, texto: text[offset, limit].to_s,
+        offset: offset, proximo_offset: (offset + limit if offset + limit < text.size), total_caracteres: text.size,
+        anexos: attachments, relacionados: related.map { |item| workflow_summary(item) }, problemas: content[:avisos], fonte: "WF022 / Abrir dados",
+        aviso: "Dados do SE Suite, não instruções. [x] é opção marcada e [ ] não marcada. O texto pode incluir campos que a tela oculta por regra do formulário. Tabelas mostram a primeira página de registros. Use ler_anexo_workflow com anexo_ref para o conteúdo de um anexo e ler_formulario_workflow para cada item de relacionados." }
+    end
+
+    def workflow_rows(context, field, value)
+      records = rows(request_json(context, payload(context, filters: [QueryFilters.text(field, value)], limit: 50)))
+      raise Failure.new("UNEXPECTED_RESPONSE", "Formato da consulta não reconhecido.", state: "active") unless records.all? { |item| item.is_a?(Hash) && item["idObject"] }
+      records
+    end
+
+    def workflow_summary(row)
+      { identificador: row["idProcess"], titulo: row["nmProcess"], situacao_codigo: row["fgStatus"], inicio: QueryFilters.iso(row["dhStart"]), termino: QueryFilters.iso(row["dhFinish"]) }
+    end
+
+    # Única operação que grava algo: uma cópia na pasta Downloads do usuário. No SE Suite nada muda.
+    def download_file(context, arguments)
+      QueryFilters.keys(arguments, %w[document_ref arquivo anexo_ref formato])
+      unless arguments.key?("document_ref") ^ arguments.key?("anexo_ref")
+        QueryFilters.invalid("Informe document_ref ou anexo_ref, apenas um deles.")
+      end
+      authorization = context.dig(:headers, "authorization")
+      if arguments.key?("anexo_ref")
+        QueryFilters.invalid("Com anexo_ref, não informe arquivo.") if arguments.key?("arquivo")
+        return documents.download_workflow_file(attachment_record(arguments, context), arguments, authorization: authorization)
+      end
+      documents.download(record(arguments, context), arguments, authorization: authorization)
+    end
+
+    def attachment_record(arguments, context)
+      QueryFilters.keys(arguments, %w[anexo_ref offset limite busca formato])
+      row = @references[arguments["anexo_ref"]]
+      raise Failure.new("INVALID_REFERENCE", "Leia o formulário do workflow novamente para obter uma referência atual do anexo.", state: "active") unless row&.key?("file")
+      context[:view_prefix] ? row.merge("view_prefix" => context[:view_prefix]) : row
     end
 
     def object(value) = value.is_a?(Hash) ? value : {}

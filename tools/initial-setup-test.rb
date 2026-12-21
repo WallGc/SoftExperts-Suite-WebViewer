@@ -13,7 +13,12 @@ class InitialSetupTest < Minitest::Test
     SuiteCompatibility.define_singleton_method(:probe) { |url| result(url, "compatible", "3.0.0.203") }
     @native_call = Win32.method(:call)
     native = @native_call
-    Win32.define_singleton_method(:call) { |name, *args| name == :ShowWindow ? 0 : native.call(name, *args) }
+    shown = @shown = Queue.new
+    Win32.define_singleton_method(:call) do |name, *args|
+      next native.call(name, *args) unless %i[ShowWindow SetForegroundWindow].include?(name)
+      shown << true if name == :ShowWindow
+      0
+    end
   end
 
   def teardown
@@ -56,6 +61,7 @@ class InitialSetupTest < Minitest::Test
       worker.value
       assert_equal "https://suite.example.test/softexpert", SuiteSite.base_url
       assert_equal [SuiteSite::FILE_NAME], Dir.children(root)
+      assert_equal 1, @shown.size
       assert_browser_not_loaded
     end
   end
@@ -94,6 +100,21 @@ class InitialSetupTest < Minitest::Test
       assert InitialSetup.run(icon_path: File.join(ROOT, "icon.ico"))
       assert_browser_not_loaded
       assert_equal "3.0.0.203", SuiteSite.compatibility[:version]
+      assert_empty @shown, "A configuração não pode piscar quando o endereço salvo é válido"
+    end
+  end
+
+  def test_slow_recheck_reveals_the_window_while_waiting
+    shown = @shown
+    SuiteCompatibility.define_singleton_method(:probe) do |url|
+      Timeout.timeout(5) { sleep 0.01 while shown.empty? }
+      result(url, "compatible", "3.0.0.203")
+    end
+    Dir.mktmpdir("sesuite-first-run") do |root|
+      SuiteSite.load(root)
+      SuiteSite.save("https://suite.example.test")
+      assert InitialSetup.new(icon_path: File.join(ROOT, "icon.ico"), auto_check: true, reveal_after: 0.05).show
+      assert_equal 1, @shown.size
     end
   end
 
@@ -153,6 +174,7 @@ class InitialSetupTest < Minitest::Test
       refute wizard.show
       worker.value
       assert_equal previous, File.binread(SuiteSite.path)
+      assert_equal 1, @shown.size, "O erro precisa aparecer para o usuário"
       assert_browser_not_loaded
     end
   end

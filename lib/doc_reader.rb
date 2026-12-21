@@ -48,7 +48,8 @@ module DocReader
   # ------------------------------------------------------------------ preparo (thread de fundo)
 
   # cookies: ->(url) { "a=b; c=d" } (sessão do app). Retorna a sessão (Hash) ou lança DocReader::Error.
-  def prepare(jnlp_url, cookies:, log:, fetch: nil)
+  # convert: false entrega só os originais, sem abrir o Word/Excel (download pelo conector de IA).
+  def prepare(jnlp_url, cookies:, log:, fetch: nil, convert: true)
     fetch ||= method(:http_get)
     xml = fetch.call(jnlp_url, cookie: cookies.call(jnlp_url)).body.to_s
     args = jnlp_args(xml)
@@ -94,12 +95,12 @@ module DocReader
     FileUtils.mkdir_p(dir)
     flags = args.slice("disableprint", "disablesave", "disablebuttons", "permission")
     session = { id: id, dir: dir, ext: ext, title: display, size: body.bytesize, sha1: Digest::SHA1.hexdigest(body),
-                download_allowed: download_allowed?(flags), selected: 0,
+                download_allowed: download_allowed?(flags), selected: 0, password: params[0],
                 checkin: args["checkin"].to_s.then { |u| u.empty? || u == "false" ? nil : u },
                 temp_cleaner: args["tempCleanerUrl"].to_s.then { |u| u.empty? ? nil : u },
                 cookie_for: cookie_for, fetch: fetch }
     populate(session, body, name: File.basename(path), ext: ext, flags: flags, vars: vars,
-             password: params[0], log: log) { |early| yield early if block_given? }
+             password: params[0], log: log, convert: convert) { |early| yield early if block_given? }
 
     session
   rescue StandardError
@@ -108,7 +109,7 @@ module DocReader
   end
 
   # Arquivos de um pacote são expostos individualmente; o download preserva os bytes originais.
-  def populate(session, body, name:, ext:, flags: {}, vars: {}, password: nil, log:)
+  def populate(session, body, name:, ext:, flags: {}, vars: {}, password: nil, log:, convert: true)
     entries = ext == ".zip" ? ReaderArchive.entries(body) : [{ name: name, body: body }]
     documents = entries.reject { |entry| AUXILIARY_EXTS.include?(File.extname(entry[:name]).downcase) }
     raise Error, "Pacote sem arquivos para leitura" if documents.empty?
@@ -130,7 +131,7 @@ module DocReader
     session[:name] = session[:files][0][:name]
     session[:info] = { title: session[:title], flags: flags, created: Time.now.iso8601 }
     session[:files].each do |item|
-      next unless OfficeConvert.target_ext(item[:ext])
+      next unless convert && OfficeConvert.target_ext(item[:ext])
       next if OfficeConvert::WORD_EXTS.include?(item[:ext]) && item[:ext] != ".doc" && !OfficeConvert.available?("Word")
       app = OfficeConvert::WORD_EXTS.include?(item[:ext]) ? "Word" : "Excel"
       item[:pending] = "Preparando #{item[:name]} com o #{app}..."

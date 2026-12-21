@@ -7,6 +7,8 @@ class InitialSetup
   CLASS_NAME = "SESuiteInitialSetup-#{Process.pid}"
   SAVE_ID, CANCEL_ID, INPUT_ID = 1, 2, 101
   VERIFY_DONE = Win32::WM_APP + 61
+  REVEAL = Win32::WM_APP + 62
+  REVEAL_AFTER = 3 # s: servidor lento/sem VPN, mostra que o app está verificando
   WS_CHILD_VISIBLE = 0x50000000
   WS_TABSTOP = 0x00010000
   GDI = Fiddle.dlopen("gdi32.dll")
@@ -39,7 +41,10 @@ class InitialSetup
     false
   end
 
-  def initialize(icon_path:, auto_check: false)
+  # auto_check: endereço já salvo; verifica com a janela oculta e só a mostra se houver
+  # erro ou demora, para não piscar a configuração a cada início.
+  def initialize(icon_path:, auto_check: false, reveal_after: REVEAL_AFTER)
+    @reveal_after = reveal_after
     @icon_path = icon_path
     @saved = false
     @auto_check = auto_check
@@ -109,10 +114,15 @@ class InitialSetup
     @error_label = label(SuiteSite.error.to_s, 28, 233, 584, 40, font: @small_font)
     @save_button = control("BUTTON", "Verificar e abrir SE Suite", 28, 286, 244, 36, id: SAVE_ID, style: WS_TABSTOP | 1)
     control("BUTTON", "Cancelar", 504, 286, 108, 36, id: CANCEL_ID, style: WS_TABSTOP)
-    Win32.call(:ShowWindow, @hwnd, Win32::SW_SHOWNORMAL)
-    NATIVE[:SetFocus].call(@input)
+    reveal unless @auto_check
     @form_ready = true
-    submit if @auto_check
+    if @auto_check
+      submit
+      Thread.new do
+        sleep @reveal_after
+        Win32.call(:PostMessageW, @hwnd, REVEAL, 0, 0) unless @closed
+      end
+    end
     message = Fiddle::Pointer.malloc(48, Fiddle::RUBY_FREE)
     while Win32.call(:GetMessageW, message, 0, 0, 0).positive?
       next unless NATIVE[:IsDialogMessageW].call(@hwnd, message).zero?
@@ -170,6 +180,14 @@ class InitialSetup
     handle
   end
 
+  def reveal
+    return if @revealed || @closed
+    @revealed = true
+    Win32.call(:ShowWindow, @hwnd, Win32::SW_SHOWNORMAL)
+    Win32.call(:SetForegroundWindow, @hwnd) if @auto_check
+    NATIVE[:SetFocus].call(@input)
+  end
+
   def submit
     return if @checking || @closed
     buffer = Fiddle::Pointer.malloc(8192, Fiddle::RUBY_FREE)
@@ -192,6 +210,7 @@ class InitialSetup
   rescue ArgumentError, SystemCallError => e
     @status_kind = :error
     Win32.call(:SetWindowTextW, @error_label, Win32.wstr(e.message))
+    reveal
     NATIVE[:SetFocus].call(@input)
   end
 
@@ -208,6 +227,7 @@ class InitialSetup
       Win32.call(:SetWindowTextW, @error_label, Win32.wstr(result[:message]))
       NATIVE[:EnableWindow].call(@save_button, 1)
       NATIVE[:EnableWindow].call(@input, 1)
+      reveal
       NATIVE[:SetFocus].call(@input)
     end
   rescue ArgumentError, SystemCallError => e
@@ -216,12 +236,16 @@ class InitialSetup
     Win32.call(:SetWindowTextW, @error_label, Win32.wstr(e.message))
     NATIVE[:EnableWindow].call(@save_button, 1)
     NATIVE[:EnableWindow].call(@input, 1)
+    reveal
   end
 
   def dispatch(hwnd, message, wp, lp)
     case message
     when VERIFY_DONE
       verification_done
+      0
+    when REVEAL
+      reveal
       0
     when 0x111
       case wp & 0xFFFF
