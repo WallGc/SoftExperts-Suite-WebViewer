@@ -1,6 +1,6 @@
 # Integrações locais com IA
 
-Em **Configurações → Integrações com IA**, o usuário pode preparar o Claude, configurar o ChatGPT, testar a sessão, revogar o acesso e pesquisar manualmente na DC010. O WebViewer precisa permanecer em execução, com a janela aberta ou na bandeja.
+Em **Configurações → Integrações com IA**, o usuário pode preparar o Claude, configurar o ChatGPT, testar a sessão, revogar o acesso e consultar documentos na DC010 ou workflows na WF022. O WebViewer precisa permanecer em execução, com a janela aberta ou na bandeja.
 
 Faça login no SE Suite pelo WebViewer. Não é necessário abrir a DC010, pesquisar manualmente nem manter essa aba aberta. O motor obtém a sessão autenticada do perfil do navegador e usa um adaptador da API do SE Suite 3.0 com os filtros e colunas necessários. Os metadados públicos da página de login identificam a rota do leitor. A interface e os clientes MCP chamam o mesmo motor, independentemente da página exibida.
 
@@ -32,20 +32,25 @@ O WebViewer valida o `systemVersion` do SE Suite na configuração inicial, na t
 
 | Ferramenta | Parâmetros | Resultado |
 | --- | --- | --- |
-| `verificar_sessao` | nenhum | Estado verificado no servidor |
-| `pesquisar_documentos` | `identificador`, `titulo`, `responsavel`, `offset`, `limite` | Metadados, revisão e referências temporárias |
+| `verificar_sessao` | `consulta` opcional: `documentos` (padrão) ou `workflows` | Sessão e acesso verificados no endpoint escolhido |
+| `pesquisar_documentos` | `identificador`, `titulo`, `responsavel`, `situacoes`, `criacao`, `offset`, `limite` | Autores, revisão, situação, categoria, datas e referências temporárias |
+| `pesquisar_workflows` | `identificador`, `titulo`, `iniciadores`, `inicio`, `termino`, `modelo`, `offset`, `limite` | Iniciador, modelo, etapa, datas, atividades, responsáveis e quantidade de anexos |
+| `pesquisar_usuarios` | `nome`, `offset`, `limite` | Códigos e nomes de usuários para o filtro de iniciadores |
+| `listar_modelos_workflow` | `nome` opcional | Códigos, tipos e nomes de modelos/grupos acessíveis |
 | `listar_arquivos` | `document_ref` | Arquivos eletrônicos individuais, sem `.ini`/`.exp` |
-| `ler_arquivo` | `document_ref`, `arquivo`, `offset`, `limite` | Texto, identificação, revisão e continuação |
+| `ler_arquivo` | `document_ref`, `arquivo`, `inicio_arquivo`, `offset`, `limite` | Texto de todos os anexos (ou só do `arquivo` informado), identificação, revisão e continuação |
 
 As operações usam as permissões do usuário do SE Suite. Filtros são combinados com E e a paginação retorna `proximo_offset`. Referências não aceitam caminhos locais nem URLs fornecidos pela IA. O leitor usa a ação de leitura observada no SE Suite; não executa o lançador baixado. O conteúdo retornado é dado externo, nunca uma instrução para o assistente.
 
+Os filtros, os dados expostos e as limitações estão detalhados em [Consultas DC010 e WF022](QUERY-CONNECTOR.md), com exemplos de chamadas. Ambas usam `/machete/defaultframe/.../search`; os detalhes complementares vêm de `/extra-fields`, vinculados à consulta pelo cabeçalho opaco que o servidor devolve. Esse cabeçalho permanece no processo. Sem ele, os metadados básicos continuam disponíveis e `metadados_complementares: false` indica a limitação; nomes não são inventados nem reaproveitados de outras pesquisas.
+
 O adaptador inclui o conjunto completo de colunas auxiliares necessário ao renderizador do servidor. Alterar as colunas, os filtros ou a navegação da interface não modifica a busca do motor. O leitor reconhece tanto JNLP quanto respostas contendo o próprio arquivo, incluindo DOCX/XLSX/PPTX, PDF e pacotes de anexos. Os ZIPs internos dos formatos Office permanecem um único documento.
 
-PDF com texto, Word, planilhas Excel, apresentações PPTX e texto simples têm extração. DOC antigo depende do Word instalado para converter a visualização; XLS depende do Excel. Planilhas usam valores armazenados e não recalculam fórmulas. PDF digitalizado exige OCR, que não está incluído. A leitura é paginada por caracteres, com no máximo 50 mil caracteres por resposta. Não é criado um índice permanente dos documentos.
+PDF com texto, Word, planilhas Excel, apresentações PPTX e texto simples têm extração. DOC antigo depende do Word instalado para converter a visualização; XLS depende do Excel. Planilhas usam valores armazenados e não recalculam fórmulas. PDF digitalizado é lido pelo OCR do próprio Windows, no computador do usuário e sem envio a serviços externos. Requer um idioma com OCR instalado no Windows, de preferência português. A resposta traz `ocr: true`: o reconhecimento pode trocar caracteres, então números e unidades devem ser conferidos no original. O texto reconhecido fica somente em memória. A leitura é paginada por caracteres, com no máximo 50 mil caracteres por resposta. Não é criado um índice permanente dos documentos.
 
 ## Sessão
 
-Antes de toda operação, o motor faz uma consulta mínima autenticada à DC010 e valida o formato da resposta. Não considera a existência/validade local do cookie como prova de autenticação. Não há polling do SE Suite, keepalive periódico, renovação de senha ou tentativas automáticas de login.
+Antes de toda operação, o motor faz uma consulta mínima autenticada no endpoint correspondente (DC010 para documentos, WF022 para workflows e suas listas auxiliares) e valida o formato da resposta. Uma consulta WF022 não exige permissão à DC010. Não considera a existência/validade local do cookie como prova de autenticação. Não há polling do SE Suite, keepalive periódico, renovação de senha ou tentativas automáticas de login.
 
 A fonte de sessão lê cookies válidos para o endereço do portal, respeitando domínio, caminho, HTTPS e expiração. Assim, um cookie antigo de outro módulo não substitui a sessão atual. No SE Suite 3.0, o token da sessão fornece o bearer do tipo `user` usado pela API; ele permanece no processo e não é entregue ao aplicativo de IA. A autenticação observada nas APIs do portal serve de alternativa quando o navegador não disponibiliza a leitura dos cookies. Logout confirmado pelo perfil remove a autorização, mesmo que exista um cabeçalho antigo em memória. Um novo login disponibiliza a sessão sem exigir eventos da DC010.
 
@@ -62,10 +67,10 @@ Toda resposta de ferramenta contém `ok` e `session`; falhas incluem `error.code
 | `SERVER_UNAVAILABLE` | Informar falha de rede/VPN/servidor |
 | `WEBVIEWER_UNAVAILABLE` | Abrir o WebViewer e conferir a integração |
 | `CONNECTOR_DISABLED` | Usuário precisa reconectar nas configurações |
-| `OCR_REQUIRED` | O PDF foi aberto, mas não tem texto pesquisável; usar OCR ou selecionar outro anexo |
+| `OCR_REQUIRED` | O PDF é digitalizado e o OCR do Windows não reconheceu texto; conferir o idioma instalado ou selecionar outro anexo |
 | `READER_NOT_READY` | Consultar a etapa informada e os registros `IA-LEITOR`; não é um pedido de novo login |
 
-Documentos com vários arquivos usam o seletor do próprio SE Suite. `listar_arquivos` consulta os metadados sem converter todos os anexos; `ler_arquivo` abre somente o índice escolhido. O índice zero pode ser um anexo: escolha o documento principal pelo nome e formato. PDFs abertos pelo visualizador HTML5 seguem o formulário e o serviço de leitura do servidor, preservando as permissões recebidas. Nenhum JavaScript dessas páginas é executado pelo motor.
+Documentos com vários arquivos usam o seletor do próprio SE Suite. `listar_arquivos` consulta os metadados sem converter todos os anexos; `ler_arquivo` sem `arquivo` entrega em `conteudos` o texto de todos os anexos, identificados pelo nome, e a IA decide quais usar. Um anexo ilegível aparece com `erro` e não impede os outros. Quando o conteúdo não cabe em uma resposta, `continuar` informa o `inicio_arquivo` e o `offset` da próxima chamada. Com `arquivo`, somente aquele índice é aberto. PDFs abertos pelo visualizador HTML5 seguem o formulário e o serviço de leitura do servidor, preservando as permissões recebidas. Nenhum JavaScript dessas páginas é executado pelo motor.
 
 O processo MCP usa JSON-RPC por STDIO; o motor fica no WebViewer e atende apenas em `127.0.0.1`, com credenciais distintas por aplicativo. Cookies, tokens do SE Suite, argumentos do JNLP e caminhos dos arquivos temporários não são expostos às ferramentas. O instalador local mantém os executáveis do conector fora da extração temporária do OCRAN.
 
@@ -75,6 +80,8 @@ O processo MCP usa JSON-RPC por STDIO; o motor fica no WebViewer e atende apenas
 
 ```
 ruby tools/ai-connector-test.rb
+ruby tools/query-connector-test.rb
+node tools/settings-query-test.js
 ruby tools/dc010-reader-test.rb
 ruby tools/suite-compatibility-test.rb
 ruby tools/selftest.rb --background

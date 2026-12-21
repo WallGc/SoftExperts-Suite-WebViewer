@@ -20,20 +20,31 @@ module DocumentText
     REXML::XPath.match(element, xpath).map { |node| node.text.to_s }.join
   end
 
-  def extract(path)
+  def check_size(path)
     raise "Arquivo grande demais para extração." if File.size(path) > 64 * 1024 * 1024
+  end
+
+  # Texto de cada página; as digitalizadas vêm vazias.
+  def pdf_pages(path)
+    check_size(path)
+    reader = PDF::Reader.new(path)
+    raise "PDF com mais de 1000 páginas. Use um arquivo menor." if reader.page_count > 1000
+    total = 0
+    reader.pages.map do |page|
+      text = page.text.encode("UTF-8", invalid: :replace, undef: :replace).delete("\u0000")
+      raise "Texto excede o limite de leitura." if (total += text.size) > LIMIT
+      text
+    end
+  end
+
+  def extract(path)
+    check_size(path)
     ext = File.extname(path).downcase
     text = case ext
            when ".pdf"
-             reader = PDF::Reader.new(path)
-             raise "PDF com mais de 1000 páginas. Use um arquivo menor." if reader.page_count > 1000
-             result = +""
-             reader.pages.each_with_index do |page, index|
-               result << "\n[Página #{index + 1}]\n#{page.text}\n"
-               raise "Texto excede o limite de leitura." if result.size > LIMIT
-             end
-             raise NeedsOCR, "PDF sem texto extraível. É necessário reconhecimento de texto (OCR)." if result.gsub(/\[Página \d+\]/, "").strip.empty?
-             result
+             pages = pdf_pages(path)
+             raise NeedsOCR, "PDF sem texto extraível. É necessário reconhecimento de texto (OCR)." if pages.all? { |page| page.strip.empty? }
+             pages.each_with_index.map { |page, index| "\n[Página #{index + 1}]\n#{page}\n" }.join
            when ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm"
              entries = ReaderArchive.entries(File.binread(path)).to_h { |entry| [entry[:name], entry[:body]] }
              if ext.start_with?(".doc")

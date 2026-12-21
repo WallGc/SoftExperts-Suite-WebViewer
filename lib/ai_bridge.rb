@@ -8,7 +8,7 @@ require "timeout"
 
 module AiBridge
   MAX_MESSAGE = 1024 * 1024
-  TOOLS = %w[verificar_sessao pesquisar_documentos listar_arquivos ler_arquivo].freeze
+  TOOLS = %w[verificar_sessao pesquisar_documentos pesquisar_workflows pesquisar_usuarios listar_modelos_workflow listar_arquivos ler_arquivo].freeze
   CLIENTS = %w[claude chatgpt].freeze
   def self.root = File.join(ENV.fetch("LOCALAPPDATA", Dir.home), "SESuiteWebViewer", "AI")
 

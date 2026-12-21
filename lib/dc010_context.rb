@@ -10,6 +10,8 @@ module DC010
       idRevision dtDocument cdCategory idCategory fgLogo nmCategory category dtValidity cdRevision cdCreatedBy
       cdRevisionCreator cdComplexFileCont fgSignatureType fgStatusRevision fgDcRevPdfConverted fgCategoryType
       nmCreatedBy nmRevisionCreator newTimestamp digitalSignature cdAssoc fgTypeRevision cdAssocRevision fgFileType favorite].freeze
+    WORKFLOW_COLUMNS = %w[idObject fgDeadline attachFormatter evalResult revision fgStatus slaInfo activities
+      idProcess nmProcess dhStart bnSlaFinish dhFinish dhDeadline userStart processModel workflowType favorite].freeze
 
     def initialize(origin:, asset_prefix: -> { nil })
       @origin, @asset_prefix = origin, asset_prefix
@@ -22,6 +24,9 @@ module DC010
       return unless same_origin?(uri, origin)
       @lock.synchronize do
         bind(origin)
+        if (screen = uri.path.match(%r{\A/machete/defaultframe/(\d+)/(1100350|201206302)/search\z}))
+          @search_paths[screen[2] == "1100350" ? :documentos : :workflows] = uri.path
+        end
         headers = (request["headers"] || {}).each_with_object({}) do |(key, value), found|
           found[key.downcase] = value if AUTH_HEADERS.include?(key.downcase) && value.is_a?(String)
         end
@@ -33,7 +38,7 @@ module DC010
       nil
     end
 
-    def snapshot(cookie_header: nil)
+    def snapshot(cookie_header: nil, resource: :documentos)
       origin = @origin.call
       return unless origin.is_a?(String) && !origin.empty?
       @lock.synchronize do
@@ -50,7 +55,10 @@ module DC010
           headers["authorization"] = "Bearer user##{token}" if valid
           missing = !valid
         end
-        { url: "#{origin}#{@search_path}", headers: headers, columns: @columns.dup, fields: @fields.dup, session_missing: !!missing,
+        workflow = resource == :workflows
+        { url: "#{origin}#{@search_paths.fetch(resource)}", headers: headers,
+          columns: (workflow ? WORKFLOW_COLUMNS : @columns).dup, fields: @fields.dup, session_missing: !!missing,
+          resource: resource, row_key: workflow ? "idObject" : "cdDocument",
           view_prefix: prefix && "#{origin}#{prefix}generic/gn_eletronicfile_view/1.1/view_eletronic_file.php" }
       end
     end
@@ -62,7 +70,7 @@ module DC010
       @bound_origin = origin
       @headers, @fields = {}, { responsavel: "nmAuthor" }
       @columns = SEARCH_COLUMNS
-      @search_path = "/machete/defaultframe/73/1100350/search"
+      @search_paths = { documentos: "/machete/defaultframe/73/1100350/search", workflows: "/machete/defaultframe/106/201206302/search" }
       @observed_prefix = nil
     end
 

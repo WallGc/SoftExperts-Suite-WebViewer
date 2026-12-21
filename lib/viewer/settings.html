@@ -48,6 +48,10 @@
   small, .hint { color: var(--muted); font-size: 12.5px; }
   code, .path { font: 12.5px Consolas, monospace; }
   .path { display: block; padding: 8px 10px; margin: 8px 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); overflow-wrap: anywhere; user-select: all; }
+  #ai-search-form label { display: block; margin: 8px 0; }
+  #ai-search-form input, #ai-search-form select { max-width: 100%; }
+  #ai-search-form select, #ai-search-form input[type=date] { padding: 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--text); font: inherit; }
+  #ai-search-form fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; }
 
   /* Escolha Normal / Fast */
   .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -192,7 +196,7 @@
 
     <section id="ia" data-section="ia" hidden>
       <h2>Integrações com IA</h2>
-      <p class="lead">Consulte a DC010 pelo WebViewer, Claude ou ChatGPT instalados no computador.</p>
+      <p class="lead">Consulte documentos (DC010) e workflows (WF022) pelo WebViewer, Claude ou ChatGPT instalados no computador.</p>
       <div class="card">
         <h3>Sessão do SE Suite</h3>
         <p>Entre no SE Suite e mantenha o WebViewer aberto em qualquer aba. O motor pesquisa e lê arquivos em segundo plano usando essa sessão; não é necessário abrir a DC010. Quando a sessão vencer, entre novamente e repita o pedido.</p>
@@ -213,9 +217,28 @@
         <h3>Pesquisa em segundo plano</h3>
         <p>Usa os mesmos filtros e permissões do conector, sem trocar a aba aberta.</p>
         <form id="ai-search-form">
+          <label>Consulta <select id="ai-source"><option value="documentos">Documentos · DC010</option><option value="workflows">Workflows · WF022</option></select></label>
           <label>Identificador <input id="ai-identifier" type="text" autocomplete="off" maxlength="300"></label>
           <label>Título <input id="ai-title" type="text" autocomplete="off" maxlength="300"></label>
-          <label>Responsável / autor <input id="ai-owner" type="text" autocomplete="off" maxlength="300"></label>
+          <div id="ai-document-filters">
+            <label>Responsável / autor <input id="ai-owner" type="text" autocomplete="off" maxlength="300"></label>
+            <label>Situação <select id="ai-status"><option value="">Todas as situações permitidas</option><option value="1,2,3,6">Situações padrão da DC010</option><option value="2">Homologado</option><option value="3">Revisão</option></select></label>
+            <fieldset><legend>Período de criação</legend><label>De <input id="ai-created-from" type="date"></label><label>Até <input id="ai-created-to" type="date"></label></fieldset>
+          </div>
+          <div id="ai-workflow-filters" hidden>
+            <label>Iniciador <select id="ai-starter"><option value="">Todos os iniciadores</option><option value="usuario_atual">Meu usuário</option></select></label>
+            <div class="row"><label>Localizar iniciador <input id="ai-user-name" type="text" maxlength="300"></label><button id="ai-find-users" type="button">Buscar pessoas</button></div>
+            <div class="row"><label>Processo / modelo <select id="ai-model"><option value="">Todos os modelos</option></select></label><button id="ai-load-models" type="button">Carregar modelos</button></div>
+            <fieldset><legend>Início</legend>
+              <label>Condição <select id="ai-start-op"><option value="">Sem filtro</option><option value="eq">Na data</option><option value="gte">A partir de</option><option value="gt">Após</option><option value="lte">Até</option><option value="lt">Antes</option><option value="bt">Entre</option><option value="hoje">Hoje</option><option value="inicio_semana">Desde o início da semana</option></select></label>
+              <label id="ai-start-date-label" hidden>Data <input id="ai-start-date" type="date"></label><label id="ai-start-end-label" hidden>Data final <input id="ai-start-end" type="date"></label>
+            </fieldset>
+            <fieldset><legend>Término</legend>
+              <label>Condição <select id="ai-finish-op"><option value="">Sem filtro</option><option value="eq">Na data</option><option value="gte">A partir de</option><option value="gt">Após</option><option value="lte">Até</option><option value="lt">Antes</option><option value="bt">Entre</option><option value="hoje">Hoje</option><option value="inicio_semana">Desde o início da semana</option></select></label>
+              <label id="ai-finish-date-label" hidden>Data <input id="ai-finish-date" type="date"></label><label id="ai-finish-end-label" hidden>Data final <input id="ai-finish-end" type="date"></label>
+            </fieldset>
+            <small>Iniciador é quem abriu o workflow. Os responsáveis pelas atividades aparecem nos resultados.</small>
+          </div>
           <p><button id="ai-search" class="primary" type="submit">Pesquisar DC010</button> <button id="ai-next" type="button" hidden>Próxima página</button></p>
         </form>
         <div id="ai-search-msg" class="msg" role="status" aria-live="polite"></div>

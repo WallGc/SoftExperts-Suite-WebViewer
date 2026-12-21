@@ -286,7 +286,7 @@ class AiConnectorTest < Minitest::Test
     SuiteMCP.run(StringIO.new(messages), output, client: client)
     results = output.string.lines.map { |line| JSON.parse(line) }
     assert_equal "2025-11-25", results[0].dig("result", "protocolVersion")
-    assert_equal 4, results[1].dig("result", "tools").size
+    assert_equal AiBridge::TOOLS.sort, results[1].dig("result", "tools").map { |tool| tool["name"] }.sort
     assert results[2].dig("result", "isError")
     assert_equal "expired", results[2].dig("result", "structuredContent", "session", "state")
     assert_equal(-32602, results[3].dig("error", "code"))
@@ -432,13 +432,13 @@ class AiConnectorTest < Minitest::Test
     assert_equal ["document.txt"], list[:data][:arquivos].map { |file| file[:nome] }
     read = engine.call("ler_arquivo", "document_ref" => ref)
     assert read[:ok], read.inspect
-    assert_equal "Texto autorizado", read[:data][:texto]
+    assert_equal ["Texto autorizado"], read[:data][:conteudos].map { |item| item[:texto] }
     assert_includes state[:viewer_cookies].last, "se-authorization-cduser=TEST"
     assert_includes state[:viewer_cookies].last, "se-authentication-token=#{'a' * 36}"
     state[:direct] = true
     direct = engine.call("ler_arquivo", "document_ref" => ref)
     assert direct[:ok], direct.inspect
-    assert_equal "Texto autorizado", direct[:data][:texto]
+    assert_equal ["Texto autorizado"], direct[:data][:conteudos].map { |item| item[:texto] }
     state[:direct] = false
     docs = DC010::Documents.new(origin: -> { origin }, cookies: ->(*) { "test=session" })
     login = assert_raises(DC010::Failure) { docs.send(:fetch, "#{origin}/script-login") }

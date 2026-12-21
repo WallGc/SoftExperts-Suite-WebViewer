@@ -155,20 +155,120 @@ class DC010ReaderTest < Minitest::Test
     assert_equal 1, @calls.count { |uri, _| uri.query.to_s.include?("cdfile=") }
   end
 
+  # Documento fictício com vários anexos no seletor; bodies: id => [corpo, tipo].
+  def selector_documents(bodies, **options)
+    @handler = lambda do |uri, request|
+      id = URI.decode_www_form(uri.query.to_s).to_h["cdfile"]
+      id ? response(*bodies.fetch(id)) : selection_flow(uri, request)
+    end
+    handler = ->(url, **request) { @calls << [URI(url), request]; @handler.call(URI(url), request) }
+    klass = Class.new(DC010::Documents) { define_method(:fetch) { |url, **request| handler.call(url, **request) } }
+    klass.new(origin: -> { ORIGIN }, cookies: @cookies, **options)
+  end
+
+  def full_record
+    RECORD.merge("idDocument" => "POP TESTE 0002", "view_prefix" => "#{ORIGIN}#{VIEW}", "search_url" => "#{ORIGIN}/machete/defaultframe/73/1100350/search")
+  end
+
+  def test_without_a_file_every_attachment_is_delivered_for_the_ai_to_decide
+    @tree = [file_node("7", "calculos.txt", "txt"), file_node("8", "quebrado.pdf", "pdf"), file_node("9", "POP TESTE 0002.txt", "txt")]
+    docs = selector_documents({ "7" => ["planilha", "text/plain"], "8" => ["%PDF-invalido", "application/pdf"], "9" => ["procedimento", "text/plain"] })
+    data = docs.read(full_record, {})
+    assert_equal ["calculos.txt", "quebrado.pdf", "POP TESTE 0002.txt"], data[:conteudos].map { |item| item[:nome] }
+    assert_equal ["planilha", nil, "procedimento"], data[:conteudos].map { |item| item[:texto] }
+    assert_equal "TEXT_UNAVAILABLE", data[:conteudos][1][:erro][:code]
+    assert_equal 3, data[:arquivos].size
+    assert_nil data[:continuar]
+  end
+
+  def test_all_attachments_can_be_read_in_parts_without_losing_text
+    @tree = [file_node("7", "a.txt", "txt"), file_node("8", "b.txt", "txt")]
+    docs = selector_documents({ "7" => ["abcdefg", "text/plain"], "8" => ["12345", "text/plain"] })
+    texts, arguments = Hash.new { |hash, key| hash[key] = +"" }, {}
+    10.times do
+      data = docs.read(full_record, arguments.merge("limite" => 3))
+      assert_operator data[:conteudos].sum { |item| item[:texto].size }, :<=, 3
+      data[:conteudos].each { |item| texts[item[:nome]] << item[:texto] }
+      break unless data[:continuar]
+      arguments = data[:continuar].transform_keys(&:to_s)
+    end
+    assert_equal({ "a.txt" => "abcdefg", "b.txt" => "12345" }, texts)
+  end
+
+  def test_expired_session_is_not_hidden_as_an_attachment_error
+    docs = selector_documents({ "7" => ["texto", "text/plain"] })
+    inner = @handler
+    @handler = lambda do |uri, request|
+      raise DC010::Failure.new("SESSION_EXPIRED", "expirou", state: "expired") if uri.query.to_s.include?("cdfile=8")
+      inner.call(uri, request)
+    end
+    @tree = [file_node("7", "a.txt", "txt"), file_node("8", "b.txt", "txt")]
+    assert_equal "SESSION_EXPIRED", assert_raises(DC010::Failure) { docs.read(full_record, {}) }.code
+  end
+
+  def pdf(objects)
+    data = "%PDF-1.4\n".b
+    offsets = objects.each_with_index.map { |obj, i| offset = data.bytesize; data << "#{i + 1} 0 obj\n".b << obj.b << "\nendobj\n".b; offset }
+    start = data.bytesize
+    data << "xref\n0 #{objects.size + 1}\n0000000000 65535 f \n" << offsets.map { |offset| format("%010d 00000 n \n", offset) }.join
+    data << "trailer\n<< /Size #{objects.size + 1} /Root 1 0 R >>\nstartxref\n#{start}\n%%EOF\n"
+  end
+
+  def blank_pdf(count)
+    kids = (0...count).map { |i| "#{i + 3} 0 R" }.join(" ")
+    pdf(['<< /Type /Catalog /Pages 2 0 R >>', "<< /Type /Pages /Kids [#{kids}] /Count #{count} >>"] +
+      ['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>'] * count)
+  end
+
   def test_document_without_pdf_text_reports_ocr_required
-    objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>', "<< /Length 0 >>\nstream\n\nendstream"]
-    pdf = "%PDF-1.4\n".b
-    offsets = objects.each_with_index.map { |obj, i| offset = pdf.bytesize; pdf << "#{i + 1} 0 obj\n#{obj}\nendobj\n"; offset }
-    start = pdf.bytesize
-    pdf << "xref\n0 5\n0000000000 65535 f \n" << offsets.map { |offset| format("%010d 00000 n \n", offset) }.join
-    pdf << "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n#{start}\n%%EOF\n"
-    klass = Class.new(DC010::Documents) { define_method(:fetch) { |*, **| Net::HTTPOK.new('1.1', '200', 'OK').tap { |r| r['content-type'] = 'application/pdf'; r.body = pdf; r.instance_variable_set(:@read, true) } } }
-    docs = klass.new(origin: -> { ORIGIN }, cookies: @cookies)
-    record = RECORD.merge("view_prefix" => "#{ORIGIN}#{VIEW}", "search_url" => "#{ORIGIN}/machete/defaultframe/73/1100350/search")
-    error = assert_raises(DC010::Failure) { docs.read(record, {}) }
-    assert_equal "OCR_REQUIRED", error.code
-    assert_equal "active", error.state
+    @tree = [file_node("7", "scan.pdf", "pdf")]
+    [->(_, pages, **) { pages.to_h { |n| [n, ""] } }, ->(*, **) { raise PdfOcr::Unavailable, "sem idioma" }].each do |ocr|
+      docs = selector_documents({ "7" => [blank_pdf(1), "application/pdf"] }, ocr: ocr)
+      error = assert_raises(DC010::Failure) { docs.read(full_record, { "arquivo" => 0 }) }
+      assert_equal "OCR_REQUIRED", error.code
+      assert_equal "active", error.state
+    end
+  end
+
+  def test_long_scans_continue_from_where_the_ocr_stopped
+    @tree = [file_node("7", "scan.pdf", "pdf"), file_node("8", "b.txt", "txt")]
+    asked = []
+    ocr = ->(_, pages, **) { asked << pages; pages.first(1).to_h { |n| [n, "texto #{n}"] } }
+    docs = selector_documents({ "7" => [blank_pdf(3), "application/pdf"], "8" => ["fim", "text/plain"] }, ocr: ocr)
+    text, arguments, last = +"", {}, nil
+    6.times do
+      last = docs.read(full_record, arguments)
+      assert_equal true, last[:conteudos][0][:ocr]
+      text << last[:conteudos][0][:texto]
+      break unless last[:continuar]
+      arguments = last[:continuar].transform_keys(&:to_s)
+    end
+    assert_equal [[1, 2, 3], [2, 3], [3]], asked
+    assert_equal ["texto 1", "texto 2", "texto 3"], text.scan(/texto \d/)
+    assert_equal "fim", last[:conteudos][1][:texto]
+    assert_includes last[:aviso], "OCR"
+  end
+
+  def test_ocr_layout_keeps_table_values_beside_their_parameter
+    words = [["Temperatura", 10, 100, 110, 20], ["Pressão", 10, 150, 70, 20], ["185", 400, 103, 30, 18], ["°C", 438, 102, 20, 18], ["2,5", 400, 151, 30, 20]]
+    assert_equal "Temperatura\t185 °C\nPressão\t2,5", PdfOcr.layout(words)
+  end
+
+  def test_windows_ocr_runs_locally_on_a_rendered_page
+    content = "BT /F1 28 Tf 72 700 Td (Temperatura maxima 185) Tj ET"
+    file = pdf(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      "<< /Length #{content.bytesize} >>\nstream\n#{content}\nendstream", '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'])
+    Dir.mktmpdir("ocr acentuação ") do |dir|
+      path = File.join(dir, "página.pdf")
+      File.binwrite(path, file)
+      text = begin
+        PdfOcr.recognize(path, [1])[1]
+      rescue PdfOcr::Unavailable => error
+        skip error.message # Windows sem idioma de OCR instalado
+      end
+      assert_match(/Temperatura.*185/, text)
+    end
   end
 
   def test_http_pdf_service_posts_form_and_preserves_cookies
