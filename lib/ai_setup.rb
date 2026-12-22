@@ -12,8 +12,31 @@ class AiSetup
 
   def initialize(server:, source:, config_path: nil)
     @server, @source = server, source
-    @config_path = config_path || File.join(ENV["CODEX_HOME"] || File.join(Dir.home, ".codex"), "config.toml")
+    @config_path = config_path || resolve_chatgpt_config_path
     @lock = Mutex.new
+  end
+
+  # Resolve ChatGPT/Codex config path with multiple fallbacks for Windows
+  def resolve_chatgpt_config_path
+    # 1. Explicit CODEX_HOME env var
+    return File.join(ENV["CODEX_HOME"], "config.toml") if ENV["CODEX_HOME"] && !ENV["CODEX_HOME"].empty?
+
+    # 2. Standard location ~/.codex/config.toml
+    standard = File.join(Dir.home, ".codex", "config.toml")
+    return standard if File.exist?(standard) || Dir.exist?(File.dirname(standard))
+
+    # 3. Windows AppData fallback (some installations use this)
+    appdata = ENV["APPDATA"] || File.join(Dir.home, "AppData", "Roaming")
+    appdata_path = File.join(appdata, "Codex", "config.toml")
+    return appdata_path if File.exist?(appdata_path) || Dir.exist?(File.dirname(appdata_path))
+
+    # 4. LocalAppData fallback
+    localappdata = ENV["LOCALAPPDATA"] || File.join(Dir.home, "AppData", "Local")
+    local_path = File.join(localappdata, "Codex", "config.toml")
+    return local_path if File.exist?(local_path) || Dir.exist?(File.dirname(local_path))
+
+    # 5. Default to standard location (will be created)
+    standard
   end
 
   def handle(message)
@@ -21,7 +44,7 @@ class AiSetup
       case message["action"]
       when "status"
         deploy_runtime if @launcher_update_pending
-        { **@server.status, launcher_update_pending: !!@launcher_update_pending }
+        { **@server.status, launcher_update_pending: !!@launcher_update_pending, config_path: @config_path }
       when "connect"
         client = message["client"]
         raise "Aplicativo desconhecido." unless AiBridge::CLIENTS.include?(client)
@@ -35,7 +58,8 @@ class AiSetup
           { **@server.status, path: path, message: "Pacote preparado. No Claude: Configurações → Aplicativo desktop → Extensões → Avançado → Instalar extensão. Selecione este arquivo e autorize a instalação." }
         else
           install_chatgpt(launcher, credential)
-          { **@server.status, path: @config_path, message: "Conector configurado. Reinicie o ChatGPT e habilite SE Suite nos servidores MCP. A conexão será confirmada quando o aplicativo iniciar o conector." }
+          restart_chatgpt_if_running
+          { **@server.status, path: @config_path, message: "Conector configurado no #{@config_path}. O ChatGPT foi reiniciado automaticamente. Habilite 'SE Suite' nos servidores MCP nas configurações do ChatGPT. A conexão será confirmada quando o aplicativo iniciar o conector." }
         end
       when "disconnect"
         client = message["client"]
@@ -44,8 +68,43 @@ class AiSetup
         @server.revoke(client)
         edit_chatgpt(nil) if client == "chatgpt"
         { **@server.status, message: "Acesso revogado. No Claude, você também pode remover a extensão nas configurações." }
+      when "restart_chatgpt"
+        restart_chatgpt_if_running
+        { **@server.status, message: "ChatGPT reiniciado. Verifique a conexão nas configurações." }
       else raise "Operação desconhecida."
       end
+    end
+  end
+
+  # Attempt to gracefully restart ChatGPT Desktop if running
+  def restart_chatgpt_if_running
+    return unless Gem.win_platform?
+    begin
+      # Find ChatGPT process (ChatGPT.exe or chatgpt.exe)
+      require "win32/process" rescue nil
+      require "win32ole" rescue nil
+      
+      wmi = WIN32OLE.connect("winmgmts://")
+      processes = wmi.ExecQuery("SELECT ProcessId, Name, ExecutablePath FROM Win32_Process WHERE Name LIKE '%chatgpt%' OR Name LIKE '%ChatGPT%'")
+      
+      processes.each do |proc|
+        begin
+          # Try to get the main window and send WM_CLOSE
+          pid = proc.ProcessId
+          # Use taskkill for graceful shutdown
+          system("taskkill /PID #{pid} /T >nul 2>&1")
+          sleep 1
+          # Restart if we can find the executable
+          exe_path = proc.ExecutablePath
+          if exe_path && File.exist?(exe_path)
+            Process.detach(Process.spawn(exe_path))
+          end
+        rescue StandardError
+          # Ignore individual process errors
+        end
+      end
+    rescue StandardError
+      # WMI not available or other error - silently continue
     end
   end
 

@@ -193,10 +193,13 @@ class SettingsWindow
       Settings.save_pref("check_updates", msg["value"] == true)
       { status: status }
     when "install_update"
-      raise "A atualização está indisponível ou já está em andamento." unless AppUpdate.start(interactive: true, install: true)
+      @app.open_update(owner: @hwnd, auto_check: false, auto_install: true)
       { started: true }
     when "check_updates_now"
-      raise "A verificação de atualizações está disponível na versão instalada do aplicativo." unless AppUpdate.start(interactive: true)
+      @app.open_update(owner: @hwnd, auto_check: true, auto_install: false)
+      { started: true }
+    when "open_update"
+      @app.open_update(owner: @hwnd, auto_check: true, auto_install: false)
       { started: true }
     when "open_app_folder"
       folder = defined?(BASE_DIR) ? BASE_DIR : Dir.pwd

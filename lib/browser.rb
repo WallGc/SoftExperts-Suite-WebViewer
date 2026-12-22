@@ -129,7 +129,7 @@ class BrowserApp
   attr_reader :env, :windows, :chrome_html
   attr_accessor :session_bridge, :extension_setup, :on_site_configured
   attr_accessor :ai_engine, :ai_bridge, :ai_setup
-  attr_reader :settings_window
+  attr_reader :settings_window, :update_window
 
   def logger = @log
 
@@ -216,6 +216,7 @@ class BrowserApp
   def exit_app
     @exiting = true
     @settings_window&.close
+    @update_window&.close
     if @windows.empty?
       quit
     else
@@ -231,6 +232,7 @@ class BrowserApp
   private def enter_background
     @background = true
     @settings_window&.close
+    @update_window&.close
     @on_background&.call
     @env&.release # sem views nem ambiente, os processos do WebView2 terminam
     @env = nil
@@ -280,6 +282,20 @@ class BrowserApp
 
   def settings_closed(win)
     @settings_window = nil if @settings_window == win
+  end
+
+  # ---------------------------------------------------------- janela de atualização
+
+  def open_update(owner: nil, auto_check: true, auto_install: false)
+    if @update_window && !@update_window.closed?
+      @update_window.view&.post_json(type: "update", action: "check", request: 0)
+    else
+      @update_window = UpdateWindow.new(self, owner: owner, auto_check: auto_check, auto_install: auto_install)
+    end
+  end
+
+  def update_window_closed(win)
+    @update_window = nil if @update_window == win
   end
 
   # Modo de abertura de documentos escolhido nas configurações: vale para todas as janelas.
