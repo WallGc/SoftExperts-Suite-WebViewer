@@ -41,7 +41,7 @@ try {
     $common = Get-Content -LiteralPath "$PSScriptRoot\..\packaging\Common.ps1" -Raw -Encoding UTF8
     # Alteracao restrita a copia de teste: mantem o codigo do atualizador intacto.
     Write-Utf8 (Join-Path $scripts 'Common.ps1') ($common + "`nfunction New-AppShortcuts { }`nfunction Confirm-AppUpdate { param(`$Current, `$Version); `$global:sesuiteConfirmations++; return `$global:sesuiteConsent }`nfunction Show-AppMessage { param(`$Message, `$Error); `$global:sesuiteMessages += `$Message }`nfunction Register-UserApp { throw 'Registro real bloqueado no teste.' }`n")
-    foreach ($scenario in @('check-only', 'manual-check', 'declined', 'unconfirmed', 'success', 'checksum', 'older', 'prerelease', 'url', 'package-version')) {
+    foreach ($scenario in @('check-only', 'manual-check', 'declined', 'unconfirmed', 'success', 'prepared-success', 'prepared-outside', 'checksum', 'older', 'prerelease', 'url', 'package-version')) {
         $root = Join-Path $testRoot $scenario
         New-Item -ItemType Directory -Path $root | Out-Null
         [void](Install-Package $initial $root $false)
@@ -63,14 +63,22 @@ try {
             url { $global:sesuiteReleaseFixture.assets[0].browser_download_url = 'https://example.org/other.zip' }
             package-version { $global:sesuiteReleaseFixture.tag_name = 'v1.4.0' }
         }
-        if ($scenario -eq 'check-only') { & "$scripts\Update.ps1" -InstallRoot $root }
+        if ($scenario -eq 'prepared-success') {
+            $preparedFolder = Join-Path $root 'download-abcd'
+            New-Item -ItemType Directory -Path $preparedFolder | Out-Null
+            $preparedPackage = Join-Path $preparedFolder 'app.zip'
+            Copy-Item -LiteralPath $global:sesuiteNextPackage -Destination $preparedPackage
+            & "$scripts\Update.ps1" -InstallRoot $root -Install -Interactive -PreparedPackage $preparedPackage
+        }
+        elseif ($scenario -eq 'prepared-outside') { & "$scripts\Update.ps1" -InstallRoot $root -Install -Interactive -PreparedPackage $global:sesuiteNextPackage }
+        elseif ($scenario -eq 'check-only') { & "$scripts\Update.ps1" -InstallRoot $root }
         elseif ($scenario -eq 'manual-check') { & "$scripts\Update.ps1" -InstallRoot $root -Interactive }
         elseif ($scenario -eq 'unconfirmed') { & "$scripts\Update.ps1" -InstallRoot $root -Install }
         else { & "$scripts\Update.ps1" -InstallRoot $root -Install -Interactive }
         $selected = (Get-Content -LiteralPath (Join-Path $root 'current.txt') -Raw).Trim()
         $statusPath = Join-Path $root 'update-status.json'
         $details = if (Test-Path -LiteralPath $statusPath) { Get-Content -LiteralPath $statusPath -Raw } else { 'sem status' }
-        Assert ($selected -eq $(if ($scenario -eq 'success') { '1.3.0' } else { '1.2.0' })) "Selecao incorreta no cenario $scenario. $details"
+        Assert ($selected -eq $(if ($scenario -in @('success', 'prepared-success')) { '1.3.0' } else { '1.2.0' })) "Selecao incorreta no cenario $scenario. $details"
         Assert ((Get-Content -LiteralPath (Join-Path $root 'config.json') -Raw) -eq '{"custom":true}') "Config perdida: $scenario"
         if ($scenario -in @('check-only', 'manual-check', 'declined', 'unconfirmed')) {
             Assert ($global:sesuiteDownloads -eq 0) "Download sem consentimento: $scenario"
@@ -78,7 +86,11 @@ try {
             Assert ((Read-Json $statusPath).status -eq $(if ($scenario -eq 'unconfirmed') { 'error' } else { 'available' })) "Status incorreto: $scenario"
         }
         elseif ($scenario -eq 'older') { Assert ($global:sesuiteDownloads -eq 0) 'Downgrade fez download.' }
-        elseif ($scenario -eq 'success') { Assert ($global:sesuiteConfirmations -eq 1) 'Instalacao sem confirmacao.'; Assert ((Read-Json $statusPath).status -eq 'ready') 'Conclusao nao comunicada.' }
+        elseif ($scenario -in @('success', 'prepared-success')) {
+            Assert ($global:sesuiteConfirmations -eq 1) 'Instalacao sem confirmacao.'
+            Assert ((Read-Json $statusPath).status -eq 'ready') 'Conclusao nao comunicada.'
+            if ($scenario -eq 'prepared-success') { Assert ($global:sesuiteDownloads -eq 1) 'Pacote preparado foi baixado novamente.' }
+        }
         elseif ($scenario -ne 'success') {
             Assert ((Read-Json (Join-Path $root 'update-status.json')).status -eq 'error') "Erro nao registrado: $scenario"
         }

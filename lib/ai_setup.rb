@@ -44,7 +44,11 @@ class AiSetup
       case message["action"]
       when "status"
         deploy_runtime if @launcher_update_pending
-        { **@server.status, launcher_update_pending: !!@launcher_update_pending, config_path: @config_path }
+        status = @server.status
+        if status[:clients].any? { |client| client[:id] == "openbot" && client[:configured] }
+          status[:openbot_registration] = openbot_registration
+        end
+        { **status, launcher_update_pending: !!@launcher_update_pending, config_path: @config_path }
       when "connect"
         client = message["client"]
         raise "Aplicativo desconhecido." unless AiBridge::CLIENTS.include?(client)
@@ -53,7 +57,11 @@ class AiSetup
           raise "Feche o ChatGPT para concluir a atualização do iniciador e clique em Conectar novamente."
         end
         credential = @server.enroll(client)
-        if client == "claude"
+        case client
+        when "openbot"
+          { **@server.status, openbot_registration: openbot_registration,
+            message: "OpenBot preparado. Use os dados de cadastro abaixo e teste o servidor no OpenBot." }
+        when "claude"
           path = bundle(File.join(@source, "vendor", "SESuiteMCPLauncher.exe"), credential)
           { **@server.status, path: path, message: "Pacote preparado. No Claude: Configurações → Aplicativo desktop → Extensões → Avançado → Instalar extensão. Selecione este arquivo e autorize a instalação." }
         else
@@ -67,7 +75,15 @@ class AiSetup
         # Revoke first, including an already running host.
         @server.revoke(client)
         edit_chatgpt(nil) if client == "chatgpt"
-        { **@server.status, message: "Acesso revogado. No Claude, você também pode remover a extensão nas configurações." }
+        message = case client
+                  when "openbot"
+                    "Acesso do OpenBot revogado. Você pode desativar ou remover o cadastro no OpenBot."
+                  when "claude"
+                    "Acesso revogado. No Claude, você também pode remover a extensão nas configurações."
+                  else
+                    "Acesso revogado."
+                  end
+        { **@server.status, message: message }
       when "restart_chatgpt"
         restart_chatgpt_if_running
         { **@server.status, message: "ChatGPT reiniciado. Verifique a conexão nas configurações." }
@@ -123,6 +139,17 @@ class AiSetup
   end
 
   private
+
+  def openbot_registration
+    root = File.expand_path(@server.root).tr("/", "\\")
+    {
+      name: "SE Suite WebViewer",
+      transport: "stdio",
+      command: "#{root}\\SESuiteMCPLauncher.exe",
+      args: ["--runtime", "#{root}\\runtime.json", "--credential", "#{root}\\openbot.json"],
+      workingDirectory: root
+    }
+  end
 
   def deploy_runtime
     source = File.join(@source, "vendor", "SESuiteMCP.exe")

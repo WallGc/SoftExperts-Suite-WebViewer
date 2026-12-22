@@ -25,7 +25,7 @@ module DocReader
   HOST = "leitor.sesuite-webviewer.example"
   AUXILIARY_EXTS = %w[.ini .exp].freeze
   ROOT = File.join(Dir.tmpdir, "sesuite-leitor")
-  VIEWER_FILES = %w[viewer.html viewer.js jszip.min.js docx-preview.min.js ssf.js excel-format.js extensions.html extensions.js setup.html setup.js settings.html settings.js].freeze
+  VIEWER_FILES = %w[viewer.html viewer.js jszip.min.js docx-preview.min.js ssf.js excel-format.js extensions.html extensions.js setup.html setup.js settings.html settings.js update.html update.js brands/claude.svg brands/chatgpt.svg brands/openbot.svg].freeze
 
   class Error < StandardError; end
 
@@ -38,9 +38,14 @@ module DocReader
   # Copia o visualizador para a pasta servida (a cada início, para pegar atualizações)
   def setup(src_dir)
     FileUtils.mkdir_p(ROOT)
-    VIEWER_FILES.each { |f| FileUtils.cp(File.join(src_dir, f), File.join(ROOT, f)) }
-    # documentos de sessões antigas (app fechado à força) com mais de 1 dia
+    VIEWER_FILES.each do |relative_path|
+      destination = File.join(ROOT, relative_path)
+      FileUtils.mkdir_p(File.dirname(destination))
+      FileUtils.cp(File.join(src_dir, relative_path), destination)
+    end
+    # Documentos de sessões antigas têm diretórios com o ID hexadecimal de 16 caracteres.
     Dir[File.join(ROOT, "*")].each do |d|
+      next unless File.basename(d).match?(/\A[0-9a-f]{16}\z/)
       FileUtils.rm_rf(d) if File.directory?(d) && File.mtime(d) < Time.now - 86_400
     end
   end

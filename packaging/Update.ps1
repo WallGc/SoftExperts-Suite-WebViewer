@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory = $true)][string]$InstallRoot, [switch]$Interactive, [switch]$Install)
+﻿param([Parameter(Mandatory = $true)][string]$InstallRoot, [switch]$Interactive, [switch]$Install, [string]$PreparedPackage = '')
 . "$PSScriptRoot\Common.ps1"
 $lock = $null
 $download = $null
@@ -45,7 +45,15 @@ try {
     Invoke-WebRequest -UseBasicParsing -Uri $checksums[0].browser_download_url -OutFile $checksum -TimeoutSec 30
     $expected = (Get-Content -LiteralPath $checksum -Raw).Trim()
     if ($expected -notmatch '^[a-fA-F0-9]{64}$') { throw 'SHA-256 da release invalido.' }
-    Invoke-WebRequest -UseBasicParsing -Uri $asset[0].browser_download_url -OutFile $package -TimeoutSec 600
+    if ($PreparedPackage) {
+        $preparedPath = [IO.Path]::GetFullPath($PreparedPackage)
+        $preparedFolder = Split-Path $preparedPath -Parent
+        $rootPath = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
+        if ((Split-Path $preparedFolder -Parent) -ine $rootPath -or (Split-Path $preparedFolder -Leaf) -notmatch '^download-[a-f0-9]+$') { throw 'Pacote preparado fora da pasta de download da instalacao.' }
+        $package = $preparedPath
+    } else {
+        Invoke-WebRequest -UseBasicParsing -Uri $asset[0].browser_download_url -OutFile $package -TimeoutSec 600
+    }
     if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ine $expected) { throw 'Falha na verificacao SHA-256. A versao atual foi preservada.' }
     if ($asset[0].digest -and $asset[0].digest -ine ('sha256:' + $expected)) { throw 'SHA-256 difere do digest publicado pelo GitHub.' }
     [void](Install-Package $package $InstallRoot ([bool]$installation.registry) $version $metadata.repository)

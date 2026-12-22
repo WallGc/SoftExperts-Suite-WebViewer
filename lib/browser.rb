@@ -11,6 +11,7 @@ require_relative "extension_setup"
 require_relative "app_update"
 require_relative "suite_site"
 require_relative "settings_window"
+require_relative "update_window"
 
 # Telas e links conferidos nos logs (cliques no menu do próprio SoftExpert, seção "Mais acessados")
 # e no menu do sistema (WorkspaceMenuLogic/getMenusWorkspace) em 25/11/2026.
@@ -288,7 +289,7 @@ class BrowserApp
 
   def open_update(owner: nil, auto_check: true, auto_install: false)
     if @update_window && !@update_window.closed?
-      @update_window.view&.post_json(type: "update", action: "check", request: 0)
+      @update_window.show(auto_check: auto_check, auto_install: auto_install)
     else
       @update_window = UpdateWindow.new(self, owner: owner, auto_check: auto_check, auto_install: auto_install)
     end
@@ -1268,7 +1269,7 @@ class MainWindow
       end
     when "split_ratio" then set_split_ratio(msg["ratio"], msg["final"])
     when "menu" then UI.post { show_menu(msg["name"], msg["x"], msg["y"]) } # menu é modal: fora do handler
-    when "install_update" then UI.post { AppUpdate.start(interactive: true, install: true) }
+    when "install_update" then UI.post { @app.open_update(owner: @hwnd, auto_check: false, auto_install: true) }
     when "toggle_mode" then UI.post { run_command(:toggle_reader) }
     when "open_settings" then UI.post { run_command([:settings, msg["section"]]) }
     when "shortcut"

@@ -1,6 +1,6 @@
 # Integrações locais com IA
 
-Em **Configurações → Integrações com IA**, o usuário pode preparar o Claude, configurar o ChatGPT, testar a sessão, revogar o acesso e consultar documentos na DC010 ou workflows na WF022. O WebViewer precisa permanecer em execução, com a janela aberta ou na bandeja.
+Em **Configurações → Integrações com IA**, o usuário pode preparar o Claude e o OpenBot, configurar o ChatGPT, testar a sessão, revogar o acesso e consultar documentos na DC010 ou workflows na WF022. O WebViewer precisa permanecer em execução, com a janela aberta ou na bandeja.
 
 Faça login no SE Suite pelo WebViewer. Não é necessário abrir a DC010, pesquisar manualmente nem manter essa aba aberta. O motor obtém a sessão autenticada do perfil do navegador e usa um adaptador da API do SE Suite 3.0 com os filtros e colunas necessários. Os metadados públicos da página de login identificam a rota do leitor. A interface e os clientes MCP chamam o mesmo motor, independentemente da página exibida.
 
@@ -14,13 +14,24 @@ O processo do WebViewer precisa continuar em execução para fornecer a sessão 
 
 O estado **Configurado** indica que a instalação foi preparada. **Conectado** exige comunicação real pelo processo MCP; a sessão do SE Suite é exibida separadamente. A primeira conexão exige uma ação do usuário nas configurações. Iniciar o WebViewer não habilita um novo aplicativo de IA.
 
+### OpenBot
+
+1. No WebViewer, abra **Configurações → Integrações com IA** e clique em **Preparar** no cartão do OpenBot.
+2. No OpenBot em execução no mesmo computador e na mesma conta do Windows, cadastre um servidor MCP local em **Marketplace → Apps**. Use o nome, o transporte **stdio**, o comando absoluto, os quatro argumentos na ordem indicada e a pasta de trabalho exibidos no cartão. Informe os caminhos sem aspas, um item por argumento, inclusive quando contiverem espaços.
+3. Salve e use **Testar** no OpenBot. O catálogo deve listar as dez ferramentas abaixo. Escolha os agentes que devem ter acesso. Para confirmar a sessão da Suite separadamente, chame `verificar_sessao` com o WebViewer aberto.
+4. Para revogar, clique em **Desconectar** no cartão do OpenBot no WebViewer. Você também pode desativar ou remover o cadastro no próprio OpenBot. Para reconectar, prepare novamente e teste o mesmo cadastro.
+
+O teste do catálogo usa um processo temporário. O cartão mostra **Conectado** enquanto um processo MCP se comunica com o WebViewer e volta a **Preparado** após o encerramento dessa conexão. Os valores de cadastro contêm somente caminhos e argumentos. A credencial fica em um arquivo próprio do WebViewer. O OpenBot inicia o conector por entrada e saída padrão (stdio), usando a ponte local já existente.
+
+Os ícones em SVG identificam os aplicativos e são distribuídos localmente para funcionar offline. Fontes: [Claude](https://claude.com/icon.svg), [OpenAI](https://openai.com/brand/) e [OpenBot](https://api.openbot.run/brand). Os arquivos preservam as cores e proporções originais; as marcas pertencem aos respectivos titulares.
+
 ## Atualizações pela release do WebViewer
 
-Publique uma release estável e confirme a atualização no WebViewer. Ao reabrir o WebViewer atualizado, ele prepara o host MCP dessa release e altera atomicamente o arquivo local `runtime.json`. O iniciador instalado no Claude/ChatGPT lê essa referência a cada nova conexão, verifica o SHA-256 do executável e inicia a versão correspondente, preservando o transporte STDIO.
+Publique uma release estável e confirme a atualização no WebViewer. Ao reabrir o WebViewer atualizado, ele prepara o host MCP dessa release e altera atomicamente o arquivo local `runtime.json`. O iniciador usado por Claude, ChatGPT e OpenBot lê essa referência a cada nova conexão, verifica o SHA-256 do executável e inicia a versão correspondente, preservando o transporte STDIO.
 
-Depois de atualizar, reinicie a conexão MCP ou reabra Claude e ChatGPT para carregar o novo código e a nova lista de ferramentas. Uma conexão que já estava em andamento termina usando seu host anterior. O aplicativo não força o encerramento dos clientes.
+Depois de atualizar, reinicie a conexão MCP ou reabra o aplicativo de IA para carregar o novo código e a nova lista de ferramentas. Uma conexão que já estava em andamento termina usando seu host anterior. O aplicativo não força o encerramento dos clientes.
 
-O pacote do Claude e o comando configurado no ChatGPT permanecem os mesmos entre releases; as credenciais locais e autorizações são preservadas. A versão exibida no gerenciador de extensões do Claude pode continuar sendo a do iniciador instalado; a versão do código MCP ativo é informada em `serverInfo.version` na negociação da conexão.
+O pacote do Claude e os comandos cadastrados no ChatGPT e no OpenBot permanecem os mesmos entre releases; as credenciais locais e autorizações são preservadas. A versão exibida no gerenciador de extensões do Claude pode continuar sendo a do iniciador instalado; a versão do código MCP ativo é informada em `serverInfo.version` na negociação da conexão.
 
 Migração de versões anteriores à 1.8.0: substitua uma vez o antigo pacote do Claude pelo pacote com o iniciador. O bloco antigo do ChatGPT, quando criado e gerenciado pelo WebViewer, é migrado automaticamente na abertura do app. Configurações manuais de outros servidores não são alteradas. A atualização local só prepara conectores para aplicativos previamente habilitados pelo usuário.
 
@@ -91,6 +102,7 @@ ruby tools/dc010-reader-test.rb
 ruby tools/suite-compatibility-test.rb
 ruby tools/selftest.rb --background
 python tools/mcp-launcher-smoke.py vendor/SESuiteMCPLauncher.exe
+python tools/mcp-host-smoke.py vendor/SESuiteMCPLauncher.exe vendor/SESuiteMCP.exe openbot
 ```
 
 Os testes usam credenciais, configurações e documentos fictícios em pastas temporárias, incluindo HTTP real local, expiração antes e durante as operações, revogação, negociação MCP e preservação de configurações. A validação contra uma instalação real precisa de uma sessão autenticada e de pesquisas representativas da DC010; o teste simulado não substitui essa conferência.

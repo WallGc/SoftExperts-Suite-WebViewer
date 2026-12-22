@@ -305,6 +305,7 @@ class AiConnectorTest < Minitest::Test
       File.binwrite(path, original)
       server = AiBridge::Server.new(engine: @engine, root: File.join(root, "ai"))
       installer = AiSetup.new(server: server, source: source, config_path: path)
+      def installer.restart_chatgpt_if_running; end
       result = installer.handle("action" => "connect", "client" => "chatgpt")
       assert result[:clients].find { |c| c[:id] == "chatgpt" }[:configured]
       refute result[:clients].find { |c| c[:id] == "chatgpt" }[:connected]
@@ -336,6 +337,7 @@ class AiConnectorTest < Minitest::Test
       config = File.join(root, "config.toml")
       server = AiBridge::Server.new(engine: @engine, root: File.join(root, "AI"))
       setup = AiSetup.new(server: server, source: source, config_path: config)
+      def setup.restart_chatgpt_if_running; end
       refute setup.refresh_installed
       refute File.exist?(config)
       setup.handle("action" => "connect", "client" => "chatgpt")
@@ -356,6 +358,65 @@ class AiConnectorTest < Minitest::Test
       backups = Dir[config + "*.bak"].size
       assert setup.refresh_installed
       assert_equal backups, Dir[config + "*.bak"].size
+    end
+  end
+
+  def test_openbot_registration_is_stable_and_revocation_is_client_specific
+    Dir.mktmpdir("sesuite openbot ") do |root|
+      vendor = File.join(root, "vendor")
+      FileUtils.mkdir_p(vendor)
+      host = File.join(vendor, "SESuiteMCP.exe")
+      File.binwrite(host, "MZ version one")
+      File.binwrite(File.join(vendor, "SESuiteMCPLauncher.exe"), "MZ launcher")
+      config = File.join(root, "config.toml")
+      File.write(config, "model = 'fixture'\n")
+      server = AiBridge::Server.new(engine: @engine, root: File.join(root, "Local AI")).start
+      setup = AiSetup.new(server: server, source: root, config_path: config)
+      claude, chatgpt = %w[claude chatgpt].map { |name| server.enroll(name) }
+      other_clients = [claude, chatgpt, config].to_h { |path| [path, File.binread(path)] }
+      chatgpt_client = AiBridge::Client.new(credential: chatgpt)
+      assert chatgpt_client.request("hello")["ok"]
+
+      refute setup.handle("action" => "status").key?(:openbot_registration)
+      prepared = setup.handle("action" => "connect", "client" => "openbot")
+      registration = prepared.fetch(:openbot_registration)
+      row = -> { server.status[:clients].find { |client| client[:id] == "openbot" } }
+      assert row.call[:configured]
+      refute row.call[:connected]
+      assert_equal "stdio", registration[:transport]
+      assert_equal %w[--runtime --credential], registration.fetch(:args).values_at(0, 2)
+      assert File.file?(registration[:command])
+      assert File.directory?(registration[:workingDirectory])
+      assert_includes registration[:workingDirectory], "Local AI"
+      runtime, credential = registration.fetch(:args).values_at(1, 3)
+      token = JSON.parse(File.read(credential)).fetch("token")
+      refute_includes JSON.generate(prepared), token
+      client = AiBridge::Client.new(credential: credential)
+      assert client.request("hello")["ok"]
+      assert row.call[:connected]
+
+      first = JSON.parse(File.read(runtime)).fetch("host")
+      File.binwrite(host, "MZ version two")
+      assert setup.refresh_installed
+      refute_equal first, JSON.parse(File.read(runtime)).fetch("host")
+      assert_equal registration, setup.handle("action" => "status")[:openbot_registration]
+
+      setup.handle("action" => "disconnect", "client" => "openbot")
+      refute row.call[:configured]
+      refute row.call[:connected]
+      refute setup.handle("action" => "status").key?(:openbot_registration)
+      refute client.request("hello")["ok"]
+      assert chatgpt_client.request("hello")["ok"]
+
+      assert_equal registration, setup.handle("action" => "connect", "client" => "openbot")[:openbot_registration]
+      refute_equal token, JSON.parse(File.read(credential)).fetch("token")
+      assert_equal registration, setup.handle("action" => "connect", "client" => "openbot")[:openbot_registration]
+      assert client.request("hello")["ok"]
+      other_clients.each { |path, before| assert_equal before, File.binread(path) }
+    ensure
+      client&.close
+      chatgpt_client&.close
+      server&.stop
     end
   end
 

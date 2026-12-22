@@ -260,7 +260,7 @@ begin
         app.broadcast
         # Send to settings window
         view = app.settings_window&.view
-        view.post_json(type: "update_status", update: progress) if view && !view.closed?
+        view.post_json(type: "update_status", update: AppUpdate.state) if view && !view.closed?
         # Send to update window
         view = app.update_window&.view
         view.post_json(type: "update_progress", progress: progress) if view && !view.closed?
@@ -273,7 +273,7 @@ begin
         view = app.settings_window&.view
         view.post_json(type: "update_status", update: AppUpdate.state) if view && !view.closed?
         view = app.update_window&.view
-        view.post_json(type: "update_progress", progress: AppUpdate.state) if view && !view.closed?
+        view.post_json(type: "update_status", update: AppUpdate.state) if view && !view.closed?
       end
     end
     Thread.new do

@@ -50,6 +50,12 @@ class UpdateWindow
 
   def closed? = !!@closed
 
+  def show(auto_check: true, auto_install: false)
+    Win32.call(:ShowWindow, @hwnd, Win32::SW_RESTORE) if Win32.call(:IsIconic, @hwnd) != 0
+    Win32.call(:SetForegroundWindow, @hwnd)
+    @view&.post_json(type: "update_request", action: auto_install ? "install" : "check") if auto_check || auto_install
+  end
+
   def wndproc(msg, wp, lp)
     case msg
     when Win32::WM_SIZE then layout; 0
@@ -125,19 +131,16 @@ class UpdateWindow
 
   def handle_update(msg)
     case msg["action"]
+    when "ready"
+      { state: AppUpdate.state, auto_check: @auto_check, auto_install: @auto_install }
     when "check"
-      # Trigger async check with progress reporting
-      Thread.new { AppUpdate.start(interactive: false, install: false) }
+      AppUpdate.start
       { state: AppUpdate.state }
-    when "download", "install"
-      # The progress is already being reported via AppUpdate.on_progress
-      # Just return current state
+    when "install"
+      AppUpdate.start(interactive: true, install: true)
       { state: AppUpdate.state }
-    when "cancel"
-      AppUpdate.cancel
-      { cancelled: true }
     when "close"
-      close
+      UI.post { close }
       {}
     else
       raise ArgumentError, "Operação de atualização não reconhecida."

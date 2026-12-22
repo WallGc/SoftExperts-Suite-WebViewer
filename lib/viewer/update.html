@@ -15,7 +15,7 @@
   header { padding: 24px 32px; background: var(--card); border-bottom: 1px solid var(--line); }
   header h1 { margin: 0; font-size: 22px; font-weight: 600; }
   header p { margin: 6px 0 0; color: var(--muted); }
-  main { flex: 1; padding: 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; }
+  main { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 24px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 28px 32px; width: 100%; max-width: 520px; }
   .progress-wrap { margin-bottom: 16px; }
   .progress-label { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
@@ -50,14 +50,14 @@
     <div class="card">
       <div class="progress-wrap">
         <div class="progress-label"><span id="progress-label">Iniciando…</span><span id="progress-percent">0%</span></div>
-        <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+        <div class="progress-bar" role="progressbar" aria-label="Progresso da atualização" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill" class="progress-fill"></div></div>
       </div>
-      <div id="status" class="status checking">Verificando atualizações disponíveis…</div>
+      <div id="status" class="status checking" role="status" aria-live="polite">Verificando atualizações disponíveis…</div>
       <div id="details" class="details" hidden></div>
       <div class="actions">
-        <button id="btn-cancel" class="secondary" hidden>Cancelar</button>
-        <button id="btn-close" class="secondary" hidden>Fechar</button>
-        <button id="btn-restart" class="primary" hidden>Reiniciar agora</button>
+        <button id="btn-check" class="secondary" hidden>Verificar novamente</button>
+        <button id="btn-install" class="primary" hidden>Instalar atualização</button>
+        <button id="btn-close" class="secondary">Fechar</button>
       </div>
     </div>
   </main>

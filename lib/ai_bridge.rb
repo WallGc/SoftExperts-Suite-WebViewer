@@ -9,7 +9,7 @@ require "timeout"
 module AiBridge
   MAX_MESSAGE = 1024 * 1024
   TOOLS = %w[verificar_sessao pesquisar_documentos pesquisar_workflows pesquisar_usuarios listar_modelos_workflow ler_formulario_workflow ler_anexo_workflow listar_arquivos ler_arquivo baixar_arquivo].freeze
-  CLIENTS = %w[claude chatgpt].freeze
+  CLIENTS = %w[claude chatgpt openbot].freeze
   def self.root = File.join(ENV.fetch("LOCALAPPDATA", Dir.home), "SESuiteWebViewer", "AI")
 
   def self.atomic_json(path, value)
@@ -90,7 +90,8 @@ module AiBridge
         File.delete(path) if File.file?(path)
         @presence.delete(client)
       end
-      @engine.clear
+      # References are shared by the WebViewer and the other AI clients.
+      @engine.clear unless client == "openbot"
     end
 
     def status
@@ -131,15 +132,24 @@ module AiBridge
         request = JSON.parse(line)
         break unless request.is_a?(Hash)
         client = request["client"]
-        result = if !authorized?(client, request["token"])
+        action = request["action"]
+        arguments = request.fetch("arguments", {})
+        tool_call = TOOLS.include?(action) && arguments.is_a?(Hash)
+        authorized = @lock.synchronize do
+          next false unless authorized?(client, request["token"])
+          if action == "hello" || tool_call
+            sockets = (@presence[client] ||= [])
+            sockets << socket unless sockets.include?(socket)
+          end
+          true
+        end
+        result = if !authorized
                    { ok: false, session: { state: "unavailable", login_required: false, message: "Conector desativado." },
                      error: { code: "CONNECTOR_DISABLED", message: "Conexão desativada. Conecte novamente nas configurações do WebViewer." } }
-                 elsif request["action"] == "hello"
-                   @lock.synchronize { (@presence[client] ||= []) << socket unless (@presence[client] || []).include?(socket) }
+                 elsif action == "hello"
                    { ok: true }
-                 elsif TOOLS.include?(request["action"]) && request.fetch("arguments", {}).is_a?(Hash)
-                   @lock.synchronize { (@presence[client] ||= []) << socket unless (@presence[client] || []).include?(socket) }
-                   @engine.call(request["action"], request.fetch("arguments", {}))
+                 elsif tool_call
+                   @engine.call(action, arguments)
                  else
                    { ok: false, error: { code: "INVALID_REQUEST", message: "Operação inválida." } }
                  end

@@ -95,6 +95,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/mcp-host-smoke.py "$($source.FullName)/source/vendor/SESuiteMCPLauncher.exe" "$($source.FullName)/source/vendor/SESuiteMCP.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/mcp-host-smoke.py "$($source.FullName)/source/vendor/SESuiteMCPLauncher.exe" "$($source.FullName)/source/vendor/SESuiteMCP.exe" openbot
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Content release.json -Raw | ConvertFrom-Json).version
           ruby tools/installer-exe-smoke.rb "../dist/release-$version/SESuite-WebViewer-Setup.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

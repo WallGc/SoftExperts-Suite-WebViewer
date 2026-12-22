@@ -451,6 +451,7 @@ runner = Thread.new do
       on_ui { win.sync_chrome }
       check.("atualização concluída: comunica que é preciso reabrir o app", eval_in.(chrome, "document.getElementById('btn-app-update').disabled && document.getElementById('btn-app-update').textContent === 'Atualização pronta' && document.getElementById('btn-app-update').title.includes('abra novamente')"))
     ensure
+      on_ui { app.update_window&.close }
       AppUpdate.define_singleton_method(:state, update_state)
       AppUpdate.define_singleton_method(:start, update_start)
       on_ui { win.sync_chrome }
@@ -474,9 +475,13 @@ runner = Thread.new do
     app.extension_setup = fake_setup
     ai_calls = Queue.new
     fake_ai_setup = Object.new
+    ai_clients = %w[claude chatgpt openbot].map { |id| { id: id, configured: true, connected: false } }
     fake_ai_setup.define_singleton_method(:handle) do |message|
       ai_calls << message["action"]
-      { clients: [{ id: "claude", configured: true, connected: false }, { id: "chatgpt", configured: false, connected: false }],
+      if message["action"] == "disconnect"
+        ai_clients.find { |client| client[:id] == message["client"] }[:configured] = false
+      end
+      { clients: ai_clients,
         session: { state: "not_checked", message: "Sessão ainda não verificada." } }
     end
     fake_ai_engine = Object.new
@@ -546,9 +551,14 @@ runner = Thread.new do
       eval_in.(settings_view, "document.getElementById('ai-test').click()")
       ai_expired = wait_script.("document.getElementById('ai-session').textContent.includes('sessão expirou') && !document.getElementById('ai-test').disabled")
       check.("IA: teste de sessão orienta login sem travar interface", !!ai_expired, eval_in.(settings_view, "document.getElementById('ai-session').textContent"))
-      eval_in.(settings_view, "document.getElementById('ai-title').value = 'seguro'; document.getElementById('ai-search-form').requestSubmit()")
-      ai_results = wait_script.("document.getElementById('ai-results').textContent.includes('DOC-001') && document.getElementById('ai-results').textContent.includes('Teste seguro')")
-      check.("IA: pesquisa manual usa motor de fundo e mostra documento com revisão", !!ai_results, eval_in.(settings_view, "document.getElementById('ai-search-msg').textContent"))
+      icon = wait_script.("document.querySelector('.ai-icon img[src=\"brands/openbot.svg\"]').naturalWidth > 0")
+      check.("IA: WebView2 carrega o ícone OpenBot da pasta do DocReader", !!icon)
+      %w[claude chatgpt openbot].each do |client|
+        disconnect = "document.getElementById('ai-#{client}-disconnect')"
+        eval_in.(settings_view, "#{disconnect}.focus(); #{disconnect}.click()")
+        focused = wait_script.("#{disconnect}.disabled && document.activeElement.id === 'ai-#{client}-connect'")
+        check.("IA: desconectar #{client} devolve foco à ação do mesmo cartão", !!focused)
+      end
       on_ui { app.settings_window.close }
       check.("configurações: janela fecha sem afetar as abas", !!wait_until(5) { app.settings_window.nil? && win.tabs.include?(tab1) })
     end

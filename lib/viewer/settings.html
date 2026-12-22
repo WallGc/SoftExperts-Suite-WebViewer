@@ -2,10 +2,10 @@
 <html lang="pt-BR">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Configurações</title><link rel="icon" href="data:,">
 <style>
-  :root { color-scheme: light dark; --bg:#f3f4f6; --side:#eceef1; --card:#fff; --text:#1f2328; --muted:#5f6873; --line:#dde1e6;
+  :root { color-scheme: light dark; --bg:#f3f4f6; --side:#eceef1; --card:#fff; --text:#1f2328; --muted:#5f6873; --line:#d7dee8; --control:#788597;
     --accent:#0f6cbd; --accent-hover:#115ea3; --accent-soft:rgba(15,108,189,.1); --ok:#107c41; --ok-soft:rgba(16,124,65,.1);
     --warn:#9a5b00; --warn-soft:rgba(234,163,0,.14); --danger:#c42b1c; --input:#fff; --on-accent:#fff; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#1b1d22; --side:#202329; --card:#262a31; --text:#e8eaed; --muted:#a3abb6; --line:#363b44;
+  @media (prefers-color-scheme: dark) { :root { --bg:#1b1d22; --side:#202329; --card:#262a31; --text:#e8eaed; --muted:#a3abb6; --line:#424b58; --control:#7f8998;
     --accent:#4ea4f2; --accent-hover:#6cb5f5; --accent-soft:rgba(78,164,242,.14); --ok:#6ccb94; --ok-soft:rgba(108,203,148,.12);
     --warn:#f0b54b; --warn-soft:rgba(240,181,75,.13); --danger:#ff8a7a; --input:#1d2026; --on-accent:#0b1b2b; } }
   * { box-sizing: border-box; }
@@ -13,34 +13,34 @@
   body { display: flex; background: var(--bg); color: var(--text); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
   [hidden] { display: none !important; }
 
-  nav { width: 252px; flex-shrink: 0; padding: 22px 12px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+  nav { width: 234px; flex-shrink: 0; overflow-y: auto; padding: 26px 14px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
   nav h1 { font-size: 20px; margin: 0 10px 18px; font-weight: 600; }
   nav a { display: grid; grid-template-columns: 16px minmax(0, 1fr) 8px; align-items: center; column-gap: 10px; padding: 9px 12px; white-space: nowrap; border-radius: 6px; color: var(--text); text-decoration: none; position: relative; }
   nav a:hover { background: var(--accent-soft); }
   nav a[aria-current="page"] { background: var(--card); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
   nav a[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }
   nav svg { display: block; width: 16px; height: 16px; color: var(--muted); }
-  nav .nav-label { grid-column: 2; }
+  nav .nav-label { grid-column: 2; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   nav a[aria-current="page"] svg { color: var(--accent); }
   nav .badge { grid-column: 3; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
   nav .badge.ok { background: var(--ok); }
-  nav footer { margin-top: auto; padding: 0 12px; font-size: 12px; color: var(--muted); }
+  nav footer { margin-top: auto; padding: 20px 12px 0; font-size: 12px; color: var(--muted); }
 
-  main { flex: 1; overflow-y: auto; padding: 28px 36px 40px; }
-  section { width: 100%; } /* acompanha a largura da janela, inclusive maximizada */
-  h2 { font-size: 24px; font-weight: 600; margin: 0 0 4px; }
+  main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: clamp(18px, 3vw, 36px); }
+  section { max-width: 1060px; margin-inline: auto; }
+  h2 { font-size: clamp(23px, 3vw, 30px); font-weight: 600; margin: 0 0 4px; }
   .lead { color: var(--muted); margin: 0 0 22px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 14px; }
+  .card { container-type: inline-size; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: clamp(14px, 2.2vw, 22px); margin-bottom: 14px; overflow-wrap: anywhere; }
   .card h3 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
   .card p { margin: 0 0 12px; color: var(--muted); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .between { justify-content: space-between; flex-wrap: nowrap; }
-  input[type=text] { flex: 1; min-width: 240px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--text); font: inherit; }
-  input[type=text]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-  button { cursor: pointer; font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; background: var(--card); color: var(--text); white-space: nowrap; }
+  input[type=text] { flex: 1 1 240px; min-width: 0; padding: 9px 11px; border: 1px solid var(--control); border-radius: 6px; background: var(--input); color: var(--text); font: inherit; }
+  input[type=text]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  button { cursor: pointer; font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; background: var(--card); color: var(--text); white-space: normal; }
   button:hover:not(:disabled) { border-color: var(--accent); }
   button:disabled { opacity: .55; cursor: default; }
-  button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   .primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
   .msg { min-height: 20px; margin-top: 10px; font-size: 13px; color: var(--muted); }
@@ -62,7 +62,7 @@
   /* Interruptor */
   .switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
   .switch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-  .switch span { position: absolute; inset: 0; border-radius: 11px; background: var(--line); transition: background .15s; pointer-events: none; }
+  .switch span { position: absolute; inset: 0; border-radius: 11px; background: var(--control); transition: background .15s; pointer-events: none; }
   .switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
   .switch input:checked + span { background: var(--accent); }
   .switch input:checked + span::after { transform: translateX(18px); }
@@ -75,7 +75,7 @@
   .banner .icon { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--warn); background: var(--card); }
   .banner.ok .icon { color: var(--ok); }
   .banner strong { display: block; } .banner p { margin: 2px 0 0; color: var(--muted); }
-  #browsers { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  #browsers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px; }
   .browser { padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); display: flex; flex-direction: column; gap: 4px; }
   .browser h4 { margin: 0; font-size: 14px; font-weight: 600; }
   .state { font-size: 12.5px; font-weight: 600; color: var(--muted); }
@@ -84,11 +84,54 @@
   .browser button { margin-top: 8px; align-self: flex-start; }
   #guide { border-color: var(--accent); }
   #guide ol { margin: 6px 0 4px; padding-left: 20px; }
-  .shortcut-row { display:grid; grid-template-columns:28px 1fr 1.6fr auto auto auto; gap:6px; align-items:center; margin:8px 0; }
-  .shortcut-row input { min-width:0; width:100%; }
-  .shortcut-row button { padding:4px 8px; }
+  .shortcut-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.6fr) auto; gap: 8px; align-items: center; margin: 12px 0; }
+  .shortcut-row input { min-width: 0; width: 100%; }
+  .shortcut-index { color: var(--muted); text-align: center; }
+  .shortcut-actions { display: flex; gap: 6px; }
+  .shortcut-actions button { min-width: 32px; min-height: 36px; padding: 4px 8px; }
   textarea { width:100%; min-height:125px; resize:vertical; padding:10px; color:var(--text); background:var(--card);
-    border:1px solid var(--line); border-radius:6px; font:12px Consolas,monospace; }
+    border:1px solid var(--control); border-radius:6px; font:12px Consolas,monospace; }
+  .ai-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+  .ai-client { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; min-width: 0; padding: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+  .ai-client-heading { display: flex; align-items: center; gap: 12px; }
+  .ai-client-heading > div { min-width: 0; }
+  .ai-client h4, .ai-client p { margin: 0; }
+  .ai-client .state[data-state="connected"] { color: var(--ok); }
+  .ai-client .row { gap: 8px; }
+  .ai-client button { padding: 6px 8px; }
+  .ai-icon { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 10px; background: #f4f3ee; }
+  .ai-icon img { display: block; width: 30px; height: 30px; object-fit: contain; }
+  .ai-icon-chatgpt img { width: 44px; height: 44px; }
+  .ai-icon-openbot { background: transparent; }
+  .ai-icon-openbot img { width: 44px; height: 44px; }
+  #ai-openbot { margin-top: 16px; }
+  #ai-openbot-registration { white-space: pre-wrap; user-select: text; margin-bottom: 0; }
+  @container (max-width: 720px) {
+    .shortcut-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
+    .shortcut-index { grid-column: 1; grid-row: 1 / 3; }
+    .shortcut-name { grid-column: 2; grid-row: 1; }
+    .shortcut-url { grid-column: 2; grid-row: 2; }
+    .shortcut-actions { grid-column: 3; grid-row: 1 / 3; }
+  }
+  @container (max-width: 460px) {
+    .shortcut-row { grid-template-columns: 24px minmax(0, 1fr); padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    .shortcut-index { grid-row: 1 / 4; }
+    .shortcut-actions { grid-column: 2; grid-row: 3; justify-content: flex-end; }
+  }
+  @media (max-width: 860px) {
+    body { flex-direction: column; }
+    nav { width: auto; max-height: 45%; padding: 12px 16px; border-right: 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+    nav h1 { grid-column: 1 / 3; margin: 0 0 4px; }
+    nav a { padding: 8px; column-gap: 8px; }
+    nav footer { grid-column: 3; grid-row: 1; justify-self: end; align-self: center; margin: 0; padding: 0; }
+  }
+  @media (max-width: 570px) {
+    .between { flex-wrap: wrap; }
+    .choices { grid-template-columns: 1fr; }
+    nav { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px; }
+    nav h1 { grid-column: 1; font-size: 18px; }
+    nav footer { grid-column: 2; }
+  }
 </style></head>
 <body>
   <nav aria-label="Seções">
@@ -117,7 +160,7 @@
       <p class="lead">Endereço do SE Suite e forma de abrir documentos.</p>
       <div class="card">
         <h3>Endereço do SE Suite</h3>
-        <p>Endereço do SE Suite da sua organização. Somente versões 3.0.x são aceitas; a versão é conferida ao salvar e ao abrir o aplicativo.</p>
+        <p>Informe o endereço do SE Suite da sua organização (versão 3.0.x).</p>
         <form id="site-form" class="row" novalidate>
           <input id="site-url" type="text" inputmode="url" spellcheck="false" autocomplete="url" placeholder="https://suite.exemplo.com/softexpert" aria-label="Endereço web do SE Suite">
           <button id="site-save" class="primary" type="submit">Salvar</button>
@@ -180,7 +223,7 @@
       </div>
       <div class="card">
         <div class="row between"><h3>Navegadores</h3><button id="ext-refresh">Verificar novamente</button></div>
-        <div id="ext-msg" class="msg" role="status" aria-live="polite">Verificando instalação e conexão...</div>
+        <div id="ext-msg" class="msg" role="status" aria-live="polite" data-checking="true">Verificando instalação e conexão…</div>
         <div id="browsers"></div>
         <p class="hint" style="margin-top:12px">A extensão só é confirmada quando encontrada no perfil do navegador ou conectada ao app. Nenhuma política do navegador é alterada.</p>
       </div>
@@ -188,23 +231,57 @@
 
     <section id="ia" data-section="ia" hidden>
       <h2>Integrações com IA</h2>
-      <p class="lead">Consulte documentos (DC010) e workflows (WF022) pelo WebViewer, Claude ou ChatGPT instalados no computador.</p>
+      <p class="lead">Use Claude, ChatGPT ou OpenBot para consultar documentos (DC010) e workflows (WF022).</p>
       <div class="card">
         <h3>Sessão do SE Suite</h3>
-        <p>Entre no SE Suite e mantenha o WebViewer aberto em qualquer aba. O motor pesquisa e lê arquivos em segundo plano usando essa sessão; não é necessário abrir a DC010. Quando a sessão vencer, entre novamente e repita o pedido.</p>
+        <p>Entre no SE Suite e mantenha o WebViewer aberto ou na bandeja. Se a sessão vencer, entre novamente e repita o pedido.</p>
         <div id="ai-session" class="msg" role="status" aria-live="polite">Sessão ainda não verificada.</div>
         <button id="ai-test" type="button">Testar sessão e conexão</button>
       </div>
       <div class="card">
         <h3>Aplicativos de IA</h3>
         <p>Ao conectar, você permite que o aplicativo de IA solicite pesquisas e conteúdo dos documentos acessíveis à sua sessão. Os cookies e a senha permanecem no WebViewer.</p>
-        <div id="ai-clients"></div>
+        <div id="ai-clients" class="ai-grid">
+          <article class="ai-client">
+            <div class="ai-client-heading">
+              <span class="ai-icon"><img src="brands/claude.svg" width="30" height="30" alt=""></span>
+              <div><h4>Claude</h4><p id="ai-claude-state" class="state">Verificando…</p></div>
+            </div>
+            <div class="row">
+              <button id="ai-claude-connect" type="button" aria-label="Conectar Claude" disabled>Conectar</button>
+              <button id="ai-claude-disconnect" type="button" aria-label="Desconectar Claude" disabled>Desconectar</button>
+            </div>
+          </article>
+          <article class="ai-client">
+            <div class="ai-client-heading">
+              <span class="ai-icon ai-icon-chatgpt"><img src="brands/chatgpt.svg" width="44" height="44" alt=""></span>
+              <div><h4>ChatGPT</h4><p id="ai-chatgpt-state" class="state">Verificando…</p></div>
+            </div>
+            <div class="row">
+              <button id="ai-chatgpt-connect" type="button" aria-label="Conectar ChatGPT" disabled>Conectar</button>
+              <button id="ai-chatgpt-disconnect" type="button" aria-label="Desconectar ChatGPT" disabled>Desconectar</button>
+              <button id="ai-chatgpt-restart" type="button" aria-label="Reiniciar ChatGPT" hidden>Reiniciar</button>
+            </div>
+          </article>
+          <article class="ai-client">
+            <div class="ai-client-heading">
+              <span class="ai-icon ai-icon-openbot"><img src="brands/openbot.svg" width="44" height="44" alt=""></span>
+              <div><h4>OpenBot</h4><p id="ai-openbot-state" class="state">Verificando…</p></div>
+            </div>
+            <div class="row">
+              <button id="ai-openbot-connect" type="button" aria-label="Preparar OpenBot" disabled>Preparar</button>
+              <button id="ai-openbot-disconnect" type="button" aria-label="Desconectar OpenBot" disabled>Desconectar</button>
+            </div>
+          </article>
+        </div>
         <div id="ai-msg" class="msg" role="status" aria-live="polite"></div>
         <div id="ai-runtime-note" class="msg" role="status" hidden></div>
         <code id="ai-path" class="path" hidden></code>
-        <button id="ai-copy" type="button" hidden>Copiar caminho</button>
-        <button id="ai-restart-chatgpt" type="button" hidden>Reiniciar ChatGPT</button>
-        <small>Instale este iniciador uma vez. As próximas atualizações do WebViewer atualizam o conector; reinicie Claude/ChatGPT para carregar a nova versão. Conectores antigos do Claude precisam ser substituídos uma vez por este pacote. Use aplicativos com suporte a MCP local.</small>
+        <div id="ai-openbot" hidden>
+          <h4>Cadastro local no OpenBot</h4>
+          <p>No OpenBot deste computador, adicione um servidor MCP local em Marketplace → Apps. Cole os caminhos sem aspas e informe um argumento por item. Salve e teste o servidor no OpenBot.</p>
+          <pre id="ai-openbot-registration" class="path"></pre>
+        </div>
       </div>
     </section>
 
